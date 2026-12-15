@@ -4,6 +4,7 @@ import { getById } from '../../core/dom.js';
 import { SK } from '../../core/storage-keys.js';
 import { ensureBulkTick, renderBulkBanner, renderBulkCard } from '../views/bulk-ui.js';
 import { updateCard } from '../views/roster-ui.js';
+import { reloadCurrentView } from '../views/route-view.js';
 import { refreshLists } from './state-refresh.js';
 import { playerState } from './player-state.js';
 import { updateCdnReset } from '../views/shell-ui.js';
@@ -56,7 +57,7 @@ function onChanged(ch, area) {
           const idx = arr.findIndex((x) => String(x.folderKey) === fk);
           if (idx >= 0) arr[idx] = entry;
           else arr.push(entry);
-          return updateCard(fk);
+          return Promise.all([updateCard(fk), reloadCurrentView(fk)]);
         })
         .catch((e) => noteFailure('ストレージ反映', '完了フォルダの1件', e));
     }

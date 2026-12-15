@@ -6,7 +6,7 @@ import { getById, el } from '../../core/dom.js';
 import { appendDetailInfo } from './detail-info.js';
 import { xposNames } from '../../data/master-labels.js';
 import { playerState } from '../runtime/player-state.js';
-import { nameFix, chip, html, raw, spinnerHtml } from '../ui/ui-format.js';
+import { nameFix, chip, html, raw, spinnerHtml, REVISION_LABEL } from '../ui/ui-format.js';
 import { closeRoster } from './roster-view.js';
 import { folderHandle } from '../runtime/state-refresh.js';
 import { getPanel } from '../runtime/panel-state.js';
@@ -20,6 +20,20 @@ import { toast } from '../ui/notifier.js';
 import { navTo } from '../runtime/router-controller.js';
 import { migrateR18Episodes } from '../../data/acquire/r18-migrate.js';
 import { noteFailure } from '../../core/failures.js';
+import { getVisibleSections } from '../runtime/router.js';
+
+const ROUTING_KINDS = [
+  ['', '背景'],
+  ['bgm:', 'BGM'],
+  ['se:', 'SE'],
+  ['vfx:', 'VFX'],
+];
+
+function splitRoutingEntry(u) {
+  const hit = ROUTING_KINDS.find(([prefix]) => prefix && u.startsWith(prefix));
+  if (!hit) return [ROUTING_KINDS[0][1], u];
+  return [hit[1], u.slice(hit[0].length)];
+}
 
 function renderEpisodes(m) {
   const box = getById('eplist');
@@ -27,7 +41,6 @@ function renderEpisodes(m) {
   const eps = m.episodes || [];
   if (!eps.some((e) => e.have !== 'none')) {
     box.innerHTML = '<div class="emptyrow">取得済みの話がありません。「再DL」で取得してください。</div>';
-    getById('stage').style.display = 'none';
     return;
   }
 
@@ -48,6 +61,7 @@ function renderEpisodes(m) {
         >`,
     });
     row.querySelector('.ti').textContent = ep.title || '';
+    if (REVISION_LABEL[ep.revision]) row.querySelector('.cats').appendChild(el('span', 'eprev ' + ep.revision, REVISION_LABEL[ep.revision]));
     for (const n of xposNames(ep.xpos)) row.querySelector('.cats').appendChild(el('span', 'epcat', n));
     if (playable) {
       row.addEventListener('click', () => {
@@ -58,8 +72,38 @@ function renderEpisodes(m) {
     }
     box.appendChild(row);
   }
-  getById('stage').style.display = 'none';
-  getById('controls').style.display = 'none';
+}
+
+function formatDownloadCount(m) {
+  const eps = (m.episodes || []).filter((e) => !e.linkTo);
+  const avail = eps.filter((e) => e.have !== 'none').length;
+  return `取得 ${avail}/${eps.length}話${m.builtAt ? '・DL ' + new Date(m.builtAt).toLocaleString('ja-JP') : ''}`;
+}
+
+export function hasPlayableEpisodes(m) {
+  return !!(m && (m.episodes || []).some((e) => e.have !== 'none'));
+}
+
+export function refreshOpenEpisodes(folderKey) {
+  const cur = playerState.cur;
+  if (!cur || cur.folderKey !== String(folderKey)) return null;
+  const pending = cur.epLoad || Promise.resolve();
+  cur.epLoad = pending.then(() => loadEpisodes(cur, { keepView: true }));
+  return cur.epLoad;
+}
+
+function renderEpisodesKeepingView(full) {
+  const box = getById('eplist');
+  const selected = box.querySelector('.eprow.sel');
+  const selectedId = selected ? selected.dataset.epid : null;
+  const scrollTop = box.scrollTop;
+  renderRoutingWarning(full);
+  renderEpisodes(full);
+  const storyPanel = getPanel('story');
+  if (selectedId && storyPanel) storyPanel.selectEpisodeRow({ episodeId: selectedId });
+  box.scrollTop = scrollTop;
+  const count = getById('charHead').querySelector('.note .dim');
+  if (count) count.textContent = formatDownloadCount(full);
 }
 
 export async function openCharacter(folderKey) {
@@ -103,12 +147,10 @@ export async function openCharacter(folderKey) {
   getById('dlbar').style.display = 'none';
   getById('playwrap').style.display = '';
 
-  const eps = (m.episodes || []).filter((e) => !e.linkTo);
-  const avail = eps.filter((e) => e.have !== 'none').length;
   getById('charHead').innerHTML = html`<div class="charhead-top">
     <h2>${raw(chip(m.rosterKind))} ${nameFix(characterMeta.displayName(m) || folderKey)} <span class="hint">#${folderKey}</span></h2>
     <button class="btn xs" id="reDl">再DL</button>
-    <span class="note"><span class="dim">取得 ${avail}/${eps.length}話${m.builtAt ? '・DL ' + new Date(m.builtAt).toLocaleString('ja-JP') : ''}</span></span>
+    <span class="note"><span class="dim">${formatDownloadCount(m)}</span></span>
   </div>`;
 
   getById('reDl').addEventListener('click', () => runDownload(String(folderKey), getById('reDl')));
@@ -126,7 +168,7 @@ function ensureEpisodes(folderKey) {
   if (!cur) return null;
   const key = String(folderKey || cur.folderKey || '');
   if (!key || key !== String(cur.folderKey)) return null;
-  if (!cur.epLoad) cur.epLoad = loadEpisodesDeferred(key);
+  if (!cur.epLoad) cur.epLoad = loadEpisodes(cur, { keepView: false });
   return cur.epLoad;
 }
 
@@ -140,7 +182,7 @@ export async function showSection(folderKey, section, epId) {
   const key = String(folderKey);
   if (playerState.viewKey() !== key) return;
   switchTab(section);
-  if (section !== 'story') {
+  if (!getVisibleSections(playerState.rosterKind, section).includes('story')) {
     const imagePanel = getPanel('image');
     if (imagePanel && imagePanel.visualsReady) await imagePanel.visualsReady();
     if (playerState.viewKey() === key) ensureEpisodes(key);
@@ -166,27 +208,20 @@ function renderRoutingWarning(m) {
   const unresolved = (cp.sceneUnresolved || 0) + (cp.castUnresolved || 0) + (cp.sceneDlFailed || 0);
   if (!unresolved) return;
   const routing = m.routing || {};
-  let bg = 0,
-    bgm = 0,
-    se = 0;
+  const counts = new Map(ROUTING_KINDS.map(([, label]) => [label, 0]));
   const items = [];
-  const kindOf = (u) => (/^bgm:/.test(u) ? ['BGM', u.slice(4)] : /^se:/.test(u) ? ['SE', u.slice(3)] : ['背景', u]);
   for (const u of routing.unresolved || []) {
-    const [k, name] = kindOf(u);
-    if (k === 'BGM') bgm++;
-    else if (k === 'SE') se++;
-    else bg++;
+    const [k, name] = splitRoutingEntry(u);
+    counts.set(k, counts.get(k) + 1);
     items.push([k, name]);
   }
   for (const u of routing.dlFailed || []) {
-    const [k, name] = kindOf(u);
+    const [k, name] = splitRoutingEntry(u);
     items.push([k + '（取得失敗）', name]);
   }
   for (const id of routing.unresolvedCast || []) items.push(['cast', String(id)]);
   const parts = [];
-  if (bg) parts.push(`背景${bg}`);
-  if (bgm) parts.push(`BGM${bgm}`);
-  if (se) parts.push(`SE${se}`);
+  for (const [label, n] of counts) if (n) parts.push(`${label}${n}`);
   if (cp.castUnresolved) parts.push(`cast${cp.castUnresolved}`);
   if (cp.sceneDlFailed) parts.push(`取得失敗${cp.sceneDlFailed}`);
 
@@ -236,23 +271,33 @@ function castRepairRow(ids) {
   return el('div', 'rw-fix', [btn, note]);
 }
 
-async function loadEpisodesDeferred(folderKey) {
+async function loadEpisodes(cur, { keepView }) {
+  const seq = (cur.epSeq || 0) + 1;
+  cur.epSeq = seq;
+  const viewKey = playerState.viewKey();
   const box = getById('eplist');
-  if (box) box.innerHTML = spinnerHtml('エピソードを読み込み中…');
-  getById('stage').style.display = 'none';
-  const key = playerState.viewKey();
+  if (!keepView) {
+    if (box) box.innerHTML = spinnerHtml('エピソードを読み込み中…');
+    getById('stage').style.display = 'none';
+  }
   let full = null;
   try {
-    full = await assetAcquirer.charMetaFull(folderKey);
+    full = await assetAcquirer.charMetaFull(cur.folderKey);
   } catch (e) {
     noteFailure('キャラ詳細', '遅延エピソード読み込み', e);
   }
-  if (playerState.viewKey() !== key) return;
+  if (playerState.viewKey() !== viewKey || playerState.cur !== cur || cur.epSeq !== seq) return;
   if (!full) {
-    if (box) box.innerHTML = '<div class="emptyrow">エピソードの読み込みに失敗しました</div>';
+    if (!keepView && box) box.innerHTML = '<div class="emptyrow">エピソードの読み込みに失敗しました</div>';
     return;
   }
-  playerState.cur.meta = full;
+  cur.meta = full;
+  if (keepView) {
+    renderEpisodesKeepingView(full);
+    return;
+  }
   renderRoutingWarning(full);
   renderEpisodes(full);
+  getById('stage').style.display = 'none';
+  getById('controls').style.display = 'none';
 }

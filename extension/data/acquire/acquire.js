@@ -10,7 +10,7 @@ import { ensureIndexes } from '../index-store.js';
 import { folderModel, characterDetail } from '../folder-model.js';
 import { userStateService } from '../user-state.js';
 import { pool, safeProgress } from '../../core/async.js';
-import { characterMeta, CAST_CATS } from '../character-meta.js';
+import { characterMeta, CAST_CATS, findCastRel } from '../character-meta.js';
 import { assetRefs } from '../asset-refs.js';
 import { buildIndexes } from '../build-indexes.js';
 import { acquireShared } from './acquire-shared-res.js';
@@ -19,8 +19,14 @@ import { PLACE, CHAR_DIR, EPISODE_FILE, sceneHave } from '../../core/assetpath/p
 import { assetStore, AREA } from '../asset-store.js';
 import { manualChoiceGroups } from '../manual-choice-groups.js';
 import { noteFailure } from '../../core/failures.js';
+import { offlineStory } from '../offline-story.js';
+import { compareOfflineScripts, resolveRevision, invalidateOfflineCompare } from '../offline-revisions.js';
 const { assetRoot } = networkClient;
 const { ownedLevels, unlockedPaidSet, clearedNodeSet, openEpisodeSet, userLoaded } = userStateService;
+
+const SCRIPT_SOURCES = {
+  offline: { writeScripts: offlineStory.writeOfflineScripts, compare: compareOfflineScripts },
+};
 
 async function distConfig() {
   let binUrl = '',
@@ -149,7 +155,7 @@ async function createAcquireContext(folderKey, meta0, opts) {
   };
 
   let dist = null;
-  if (download) {
+  if (download && !SCRIPT_SOURCES[meta0.rosterKind]) {
     const cfg = await distConfig();
     if (cfg.valid) dist = { binUrl: cfg.binUrl.replace('/binlist', '/bin'), email: cfg.email };
   }
@@ -179,6 +185,7 @@ async function createAcquireContext(folderKey, meta0, opts) {
     missing,
     missingVoices: [],
     castIds: new Set(),
+    sharedQueued: new Set(),
     cgSetToEp: {},
     dist,
     distSet: dist ? await binlistSceneSet() : null,
@@ -203,6 +210,7 @@ function planEpisodes(ctx, choiceGroupsByEp, gate, savedIds) {
       voiced: 0,
       scenes: [],
     };
+    if (ctx.changedScenes) epMeta.revision = resolveRevision(ep, ctx.changedScenes);
     const cg = (choiceGroupsByEp && choiceGroupsByEp[ep.episodeId]) || manualChoiceGroups(ep.episodeId);
     if (cg) epMeta.choiceGroups = cg;
     orderedEpMetas.push(epMeta);
@@ -221,7 +229,7 @@ function planEpisodes(ctx, choiceGroupsByEp, gate, savedIds) {
 }
 
 async function decodeEpisodeScenes(ctx, ep, epMeta, sceneBytes, voice) {
-  const used = { bg: new Set(), bgm: new Set(), se: new Set(), insert: new Set(), still: new Set() };
+  const used = { bg: new Set(), bgm: new Set(), se: new Set(), insert: new Set(), still: new Set(), vfx: new Set() };
   const queue = ep.sceneBinIds.map(String);
   const own = new Set(queue);
   const seen = new Set();
@@ -265,11 +273,13 @@ async function decodeEpisodeScenes(ctx, ep, epMeta, sceneBytes, voice) {
       }
     }
     try {
-      for (const cm of (decoded[0] && decoded[0][4]) || []) {
-        if (typeof cm[28] === 'string' && cm[28] && !/^no_?se$/i.test(cm[28])) used.se.add(cm[28]);
-        if (typeof cm[7] === 'string' && cm[7]) used.still.add(cm[7]);
-        if (cm[23] != null && cm[23] !== '' && (Number(cm[24]) || 0) !== 1) used.insert.add(String(cm[23]));
+      const cmds = unityDecode.decodeSceneCommands(decoded);
+      for (const cm of cmds) {
+        if (typeof cm.se === 'string' && cm.se && !/^no_?se$/i.test(cm.se)) used.se.add(cm.se);
+        if (typeof cm.still === 'string' && cm.still) used.still.add(cm.still);
+        if (cm.insert != null && cm.insert !== '' && (Number(cm.insertEffect) || 0) !== 1) used.insert.add(String(cm.insert));
       }
+      for (const n of assetRefs.collectSceneVfxNames(cmds)) used.vfx.add(n);
     } catch (e) {
       noteFailure('キャラ取得', '台本素材参照', e);
     }
@@ -437,6 +447,27 @@ function queueEpisodeAssets(ctx, ep, epMeta, used, routing) {
       onFail: () => routing.dlFailed.push('se:' + name),
     });
   }
+
+  queueSceneVfx(ctx, used.vfx, routing);
+}
+
+function queueSceneVfx(ctx, names, routing) {
+  const a = ctx.idx.assets;
+  for (const name of names) {
+    const rel = assetRefs.findVfxRelByName(a.vfxByName, name);
+    if (!rel) {
+      routing.unresolved.push('vfx:' + name);
+      continue;
+    }
+    for (const r of [rel, ...((a.vfxDepsByVfx || {})[rel] || [])]) {
+      if (ctx.sharedQueued.has(r)) continue;
+      ctx.sharedQueued.add(r);
+      ctx.jobs.push(async () => {
+        if (ctx.sess.aborted || !ctx.sharedDir) return;
+        if (!(await ctx.grabAsset(ctx.sharedDir, r, null, `vfx ${name}`))) routing.dlFailed.push('vfx:' + name);
+      });
+    }
+  }
 }
 
 function queueCardVisuals(ctx, meta, orderedEpMetas) {
@@ -558,7 +589,7 @@ function queueCastSpines(ctx, routing) {
       const rec = { name: (c && c.name) || '', title: (c && c.title) || '' };
       const own = (await ctx.castDirs()).get(id);
       for (const cat of CAST_CATS) {
-        const rel = (a2[cat] || [])[0];
+        const rel = findCastRel(a2[cat], id);
         if (!rel) continue;
         const mine = own ? await assetStore.locateIn(AREA.charVisual(own.handle, cat), rel) : null;
         if (mine) {
@@ -651,6 +682,12 @@ async function downloadCharacterAssets(folderKey, progress, opts) {
   const ctx = await createAcquireContext(folderKey, meta0, opts);
   if (ctx.download) prog('壊れた分を確認しています…', 0);
   ctx.purged = ctx.download ? await fileStore.purgeEmpty(ctx.dir) : 0;
+  const scriptSource = SCRIPT_SOURCES[meta0.rosterKind] || null;
+  if (scriptSource && ctx.download) {
+    prog('台本を書き出しています…', 0.05);
+    await scriptSource.writeScripts(ctx.dir, meta0.episodes, { overwrite: ctx.overwrite });
+  }
+  if (scriptSource) ctx.changedScenes = (await scriptSource.compare()).changed;
   const savedScenes = await readSavedScenes(ctx.dir, meta0.episodes, { contents: ctx.decode });
   const { servedByEp, choiceGroupsByEp } = savedScenes;
   let sceneBytes = savedScenes.sceneBytes;
@@ -742,6 +779,7 @@ async function downloadCharacterAssets(folderKey, progress, opts) {
     const res = await ctx.sess.flushDeferred((i) => prog(`取り直し中… ${i}/${n}`, 0.96));
     for (const label of res.stillFailed) if (label) ctx.fails.push(label);
   }
+  if (ctx.download && !scriptSource) invalidateOfflineCompare();
 
   meta.assets = sortManifest(meta.assets);
 

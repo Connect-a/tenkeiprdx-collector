@@ -378,6 +378,11 @@ body.sbcollapsed .sidebar {
   color: #7fe0d6;
 }
 
+.chip.offline {
+  background: #2f3a24;
+  color: #b7dd8a;
+}
+
 .emptyrow {
   color: #6b6580;
   font-size: 12px;

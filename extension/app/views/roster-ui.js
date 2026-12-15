@@ -6,7 +6,7 @@ import { getById, el, append } from '../../core/dom.js';
 import { createRevealer } from '../../core/visibility.js';
 import { playerState } from '../runtime/player-state.js';
 import { loadRosterPrefs, rememberRosterPref as remember, characterComparer, rosterQuery } from '../runtime/roster-prefs.js';
-import { TYPE_LABEL, spinnerHtml, kanaKey } from '../ui/ui-format.js';
+import { TYPE_LABEL, REVISION_LABEL, spinnerHtml, kanaKey } from '../ui/ui-format.js';
 import { toast } from '../ui/notifier.js';
 import { navTo } from '../runtime/router-controller.js';
 import { buildOnboard } from './onboarding-ui.js';
@@ -14,6 +14,7 @@ import { getPanel, focusPanelTarget } from '../runtime/panel-state.js';
 import { hideRosterControls, groupHeading } from '../ui/panel-shell.js';
 import { renderExScenes, resetExScenes, setThumbCache } from './exscene-view.js';
 import { indexReady } from '../../data/index-store.js';
+import { compareOfflineScripts } from '../../data/offline-revisions.js';
 import { noteFailure } from '../../core/failures.js';
 
 const AFFILIATION_ORDER = ['リーニャ', 'テーセツ', 'ジャハラ', 'クォンツィ', 'ジェネラス', 'ペイシェ', 'ヒューム', 'アンノウン'];
@@ -178,6 +179,7 @@ const KIND_DEPS = {
   main: ['fs', 'owned', 'binlist', 'index'],
   event: ['fs', 'owned', 'binlist', 'index'],
   special: ['fs', 'owned', 'binlist', 'index'],
+  offline: ['fs', 'index'],
 };
 
 export async function renderRoster(opts) {
@@ -314,6 +316,7 @@ export async function renderRoster(opts) {
   const model = await rosterModel();
   if (stale()) return;
   const frag = document.createDocumentFragment();
+  if (model.note) frag.appendChild(el('div', 'rnote', model.note));
   for (const g of model.groups) {
     const sections = g.sections || [{ title: '', items: g.items }];
     const n = sections.reduce((a, s) => a + s.items.length, 0);
@@ -325,6 +328,7 @@ export async function renderRoster(opts) {
       frag.appendChild(el('div', 'rostercards', cardVMs(s.items, { trim: s.trim }).map(rcard)));
     }
   }
+  if (model.empty) frag.appendChild(el('div', 'emptyrow', model.empty));
   grid.appendChild(frag);
   getById('rostercount').textContent = model.summary;
   watchCards(grid);
@@ -374,6 +378,8 @@ export async function rosterModel() {
     };
   }
 
+  if (rosterKind === 'offline') return buildOfflineRosterModel(items, matchSearch, summaryOf);
+
   if (rosterKind === 'special') {
     const bySub = {};
     for (const it of items) {
@@ -413,6 +419,26 @@ export async function rosterModel() {
   };
 }
 
+const OFFLINE_EMPTY = 'オフライン版のデータを取得できませんでした。サイドバーの「ダウンロード」から「索引を作り直す」を実行してください。';
+
+async function buildOfflineRosterModel(items, matchSearch, summaryOf) {
+  const compare = await compareOfflineScripts();
+  const sorted = items.filter(matchSearch).sort((a, b) => a.sectionOrder - b.sectionOrder || a.chapterOrder - b.chapterOrder);
+  const groups = new Map();
+  for (const it of sorted) {
+    const g = groups.get(it.group) || groups.set(it.group, new Map()).get(it.group);
+    const s = g.get(it.section) || g.set(it.section, { title: it.section, items: [], trim: it.name }).get(it.section);
+    s.items.push(it);
+  }
+  return {
+    rosterKind: 'offline',
+    groups: [...groups].map(([title, sections]) => ({ title, sections: [...sections.values()] })),
+    summary: summaryOf(sorted),
+    note: compare.uncompared ? `WebGL版の台本が保存先に無い ${compare.uncompared}話は、変更の有無を判定していません。` : '',
+    empty: items.length ? '' : OFFLINE_EMPTY,
+  };
+}
+
 const MINERVA = 'ミネルヴァのパワーアップロード';
 
 function questSections(rosterKind, arr) {
@@ -436,17 +462,47 @@ function questSections(rosterKind, arr) {
   ];
 }
 
+function formatRevisionText(revisions) {
+  return Object.keys(REVISION_LABEL)
+    .filter((k) => revisions && revisions[k])
+    .map((k) => REVISION_LABEL[k] + revisions[k])
+    .join('・');
+}
+
+function buildOfflineCardVM(it, name) {
+  return {
+    folderKey: String(it.folderKey),
+    rosterKind: it.rosterKind,
+    name,
+    active: true,
+    full: false,
+    byDist: false,
+    hasDownload: !!it.hasDownload,
+    partial: !!it.hasDownload && (it.counts.have || 0) < (it.counts.total || 0),
+    status: formatRevisionText(it.revisions),
+    shown: it.hasDownload ? it.counts.have : 0,
+    total: it.counts.total || 0,
+    locked: false,
+  };
+}
+
+function formatCardName(it, opts) {
+  let name = it.displayName;
+  if (opts.trim && name.startsWith(opts.trim)) name = name.slice(opts.trim.length).trim();
+  if (opts.suffix) name += '　' + opts.suffix;
+  return name;
+}
+
 function cardVM(it, opts) {
   const kind = it.rosterKind;
+  const name = formatCardName(it, opts);
+  if (kind === 'offline') return buildOfflineCardVM(it, name);
   const isCharacter = kind === 'character';
   const isQuest = kind === 'main' || kind === 'event';
   const isSpecial = kind === 'special';
   const c = it.counts;
   const avail = rosterState.availableCount(it);
   const storyFull = rosterState.storyFull(it);
-  let name = it.displayName;
-  if (opts.trim && name.startsWith(opts.trim)) name = name.slice(opts.trim.length).trim();
-  if (opts.suffix) name += '　' + opts.suffix;
   return {
     folderKey: String(it.folderKey),
     rosterKind: kind,

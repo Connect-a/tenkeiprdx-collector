@@ -1,8 +1,13 @@
 import { createVfxPlayer } from '../render/vfx/index.js';
 import { vfxAssets } from './vfx-assets.js';
+import { scenarioUi } from './scenario-ui.js';
+import { screenShader } from './screen-shader.js';
+import { concentratedLineShader, noiseFilterShader } from './screen-effect-shaders.js';
+import { assetRefs } from '../../data/asset-refs.js';
 import { unityMesh as MESH_MOD } from '../../unity/mesh.js';
-import { GAME_WIDTH, GAME_HEIGHT } from '../../core/game-screen.js';
+import { GAME_WIDTH } from '../../core/game-screen.js';
 import { noteFailure } from '../../core/failures.js';
+import { SCENE_FX as FX } from './scene-model.js';
 
 const VFX_DEFAULT_MS = {
   11: 1000,
@@ -14,8 +19,12 @@ const VFX_DEFAULT_MS = {
   17: 1017,
   18: 1350,
 };
-const KNOWN_EFFECT_CODES = new Set([4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]);
 const SHAKE_STRENGTH = { 6: 12.5, 7: 25, 8: 50 };
+const FLASH_COLOR = { [FX.whiteFlash]: '#fff', [FX.redFlash]: '#ff0000' };
+const EYE_CATCH = { inState: 'MoveCutInLoop', outState: 'MoveCutOut', cameraPos: [0, 0, 101], waitMsWhenNegative: 2000 };
+const BAND_SPRITE = 'img_adventure_text_bg';
+const BAND_HEIGHT = 100;
+const BAND_COLOR = '#000';
 
 function create(deps) {
   const els = deps.els || {};
@@ -47,108 +56,96 @@ function create(deps) {
     el.classList.add('fxShake');
     setTimeout(() => el.classList.remove('fxShake'), dur);
   }
-  let lineRaf = 0;
-  function concLine(dur, sizeParam) {
-    const cv = els.lineLayer;
-    if (!cv) return;
-    if (lineRaf) cancelAnimationFrame(lineRaf);
-    const W = (cv.width = GAME_WIDTH),
-      H = (cv.height = GAME_HEIGHT);
-    const ctx = cv.getContext('2d');
-    const cx = W / 2,
-      cy = H / 2,
-      R = Math.hypot(cx, cy);
-    const inner = R * (1 - Math.min(0.85, sizeParam / 100));
-    const N = 140;
-    const lines = [];
-    for (let i = 0; i < N; i++) {
-      const a = (i / N) * Math.PI * 2 + (Math.random() - 0.5) * (Math.PI / N);
-      lines.push({ a, w: 1 + Math.random() * 3, inR: inner * (0.9 + Math.random() * 0.25) });
-    }
-    const t0 = performance.now();
-    const step = (t) => {
-      const k = (t - t0) / dur;
-      ctx.clearRect(0, 0, W, H);
-      if (k >= 1) {
-        lineRaf = 0;
-        return;
-      }
-      const a = k < 0.3 ? k / 0.3 : 1 - (k - 0.3) / 0.7;
-      ctx.strokeStyle = 'rgba(255,255,255,' + (Math.max(0, a) * 0.85).toFixed(3) + ')';
-      for (const L of lines) {
-        ctx.lineWidth = L.w;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(L.a) * L.inR, cy + Math.sin(L.a) * L.inR);
-        ctx.lineTo(cx + Math.cos(L.a) * R * 1.05, cy + Math.sin(L.a) * R * 1.05);
-        ctx.stroke();
-      }
-      lineRaf = requestAnimationFrame(step);
+
+  function createScreenEffect(show, onDispose) {
+    let isHeld = false,
+      timer = 0;
+    const apply = () => show(isHeld || !!timer);
+    return {
+      hold(on) {
+        isHeld = !!on;
+        apply();
+      },
+      playFor(ms) {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => {
+          timer = 0;
+          apply();
+        }, Math.max(0, ms));
+        apply();
+      },
+      cancel() {
+        if (timer) clearTimeout(timer);
+        timer = 0;
+        isHeld = false;
+        apply();
+      },
+      dispose() {
+        this.cancel();
+        if (onDispose) onDispose();
+      },
     };
-    lineRaf = requestAnimationFrame(step);
   }
-  function clearLines() {
-    if (lineRaf) cancelAnimationFrame(lineRaf);
-    lineRaf = 0;
-    const cv = els.lineLayer;
-    if (cv) cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
-  }
-  let eyeRaf = 0;
-  function eyeCatch(dur) {
-    const cv = els.eyeLayer;
-    if (!cv) return;
-    if (eyeRaf) cancelAnimationFrame(eyeRaf);
-    const W = (cv.width = GAME_WIDTH),
-      H = (cv.height = GAME_HEIGHT);
-    const ctx = cv.getContext('2d');
-    const cx = W / 2,
-      cy = H / 2,
-      R = Math.hypot(cx, cy) * 1.05;
-    const N = 12,
-      seg = (Math.PI * 2) / N;
-    cv.style.opacity = '1';
-    const t0 = performance.now();
-    const step = (t) => {
-      const k = (t - t0) / dur;
-      ctx.clearRect(0, 0, W, H);
-      if (k >= 1) {
-        cv.style.opacity = '0';
-        eyeRaf = 0;
-        return;
-      }
-      const cov = k < 0.4 ? k / 0.4 : k < 0.6 ? 1 : 1 - (k - 0.6) / 0.4;
-      const sweep = seg * Math.max(0, cov);
-      const rot = k * Math.PI;
-      ctx.fillStyle = '#0a0a12';
-      for (let i = 0; i < N; i++) {
-        const a0 = i * seg + rot;
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.arc(cx, cy, R, a0, a0 + sweep);
-        ctx.closePath();
-        ctx.fill();
-      }
-      eyeRaf = requestAnimationFrame(step);
+  function createShaderEffect(canvas, spec) {
+    const sh = canvas ? screenShader.create(canvas, spec) : null;
+    if (!sh) return createScreenEffect(() => {});
+    const show = (on) => {
+      if (on) sh.start();
+      else sh.stop();
     };
-    eyeRaf = requestAnimationFrame(step);
+    return createScreenEffect(show, () => sh.dispose());
   }
-  function clearEye() {
-    if (eyeRaf) cancelAnimationFrame(eyeRaf);
-    eyeRaf = 0;
-    const cv = els.eyeLayer;
-    if (cv) {
-      cv.getContext('2d').clearRect(0, 0, cv.width, cv.height);
-      cv.style.opacity = '0';
+  const line = createShaderEffect(els.lineLayer, concentratedLineShader);
+  const noise = createShaderEffect(els.noiseLayer, noiseFilterShader);
+
+  const bandEls = [els.bandTop, els.bandBottom].filter(Boolean);
+  function fitBandHeight() {
+    const h = BAND_HEIGHT / (globalThis.devicePixelRatio || 1) + 'px';
+    for (const el of bandEls) el.style.height = h;
+  }
+  let hasBandArt = false;
+  async function paintBand() {
+    if (hasBandArt) return;
+    hasBandArt = true;
+    let sp = null;
+    try {
+      const atlas = await scenarioUi.loadStage('adventureUi');
+      sp = atlas && atlas.get(BAND_SPRITE);
+    } catch (e) {
+      noteFailure('シーン演出', '帯の素材', e);
     }
+    const cv = sp ? scenarioUi.composeSlicedCanvas(sp, GAME_WIDTH, BAND_HEIGHT) : null;
+    if (!cv) {
+      hasBandArt = false;
+      return;
+    }
+    const ctx = cv.getContext('2d');
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = BAND_COLOR;
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    const url = cv.toDataURL('image/png');
+    for (const el of bandEls) el.style.backgroundImage = 'url(' + url + ')';
   }
-  let vfxPlayer = null;
+  const band = createScreenEffect((on) => {
+    if (on) {
+      fitBandHeight();
+      paintBand();
+    }
+    for (const el of bandEls) el.classList.toggle('show', on);
+  });
+  const timedScreen = { [FX.band]: band, [FX.line]: line, [FX.noise]: noise };
+
+  let vfxPlayer = null,
+    vfxGen = 0;
   function playVfx(code, dur, speed) {
     if (!els.vfxLayer) return;
     if (!vfxPlayer) vfxPlayer = createVfxPlayer(els.vfxLayer);
     const d = Number.isFinite(dur) && dur > 0 ? dur : VFX_DEFAULT_MS[code] || 700;
+    const gen = vfxGen;
     vfxAssets
       .loadVfxByCode(code)
       .then((r) => {
-        if (r && r.bytes && vfxPlayer) vfxPlayer.play({ bytes: r.bytes, texByMatPid: r.texByMatPid }, Math.max(120, d), { speed: Number(speed) > 0 ? Number(speed) : 1 });
+        if (r && r.bytes && vfxPlayer && gen === vfxGen) vfxPlayer.play({ bytes: r.bytes, texByMatPid: r.texByMatPid }, Math.max(120, d), { speed: Number(speed) > 0 ? Number(speed) : 1 });
       })
       .catch((e) => noteFailure('シーン演出', '一時VFX', e));
   }
@@ -172,6 +169,41 @@ function create(deps) {
       ambientPlayer = createVfxPlayer(els.ambientLayer);
     }
     ambientPlayer.play({ bytes: res.bytes, texByMatPid: res.texByMatPid }, Infinity, { loop: true });
+  }
+  let eyeCatchPlayer = null,
+    eyeCatchTimer = 0,
+    eyeCatchGen = 0;
+  function cancelEyeCatch() {
+    eyeCatchGen++;
+    if (eyeCatchTimer) clearTimeout(eyeCatchTimer);
+    eyeCatchTimer = 0;
+    if (eyeCatchPlayer) eyeCatchPlayer.stop();
+  }
+  function getEyeCatchWaitMs(dur) {
+    if (!Number.isFinite(dur)) return 0;
+    if (dur < 0) return EYE_CATCH.waitMsWhenNegative;
+    return dur;
+  }
+  function playEyeCatch(dur) {
+    if (!els.eyeCatchLayer) return;
+    cancelEyeCatch();
+    const gen = eyeCatchGen;
+    vfxAssets
+      .loadVfxByCode(FX.eyeCatch)
+      .then((r) => {
+        if (!r || !r.bytes || gen !== eyeCatchGen) return;
+        if (!eyeCatchPlayer) eyeCatchPlayer = createVfxPlayer(els.eyeCatchLayer);
+        const placeOf = () => ({ pos: EYE_CATCH.cameraPos, yaw: 0 });
+        eyeCatchPlayer.play({ bytes: r.bytes, texByMatPid: r.texByMatPid, state: EYE_CATCH.inState, placeOf }, Infinity);
+        eyeCatchTimer = setTimeout(() => {
+          if (gen !== eyeCatchGen || !eyeCatchPlayer.playState(EYE_CATCH.outState)) return;
+          eyeCatchTimer = setTimeout(() => {
+            eyeCatchTimer = 0;
+            if (gen === eyeCatchGen) eyeCatchPlayer.stop();
+          }, eyeCatchPlayer.getStateDuration(EYE_CATCH.outState) * 1000);
+        }, getEyeCatchWaitMs(dur));
+      })
+      .catch((e) => noteFailure('シーン演出', 'アイキャッチ', e));
   }
   async function applyInsert(ins) {
     const insertEl = els.insertEl;
@@ -200,93 +232,64 @@ function create(deps) {
     insertEl.style.top = (ins.y || 0) + 'px';
     insertEl.style.display = '';
   }
-  function clearVfx() {
-    if (vfxPlayer) vfxPlayer.stop();
-    if (ambientPlayer) ambientPlayer.stop();
-    ambientKey = null;
-    if (els.insertEl) els.insertEl.style.display = 'none';
-  }
-  let noiseRaf = 0,
-    noiseLast = 0;
-  function setNoise(on) {
-    const cv = els.noiseLayer;
-    if (!cv) return;
-    if (on && !noiseRaf) {
-      cv.style.opacity = '0.14';
-      const ctx = cv.getContext('2d');
-      const W = (cv.width = 160),
-        H = (cv.height = 90);
-      const draw = (t) => {
-        noiseRaf = requestAnimationFrame(draw);
-        if (t - noiseLast < 45) return;
-        noiseLast = t;
-        const img = ctx.createImageData(W, H);
-        const d = img.data;
-        for (let i = 0; i < d.length; i += 4) {
-          const v = (Math.random() * 255) | 0;
-          d[i] = d[i + 1] = d[i + 2] = v;
-          d[i + 3] = 255;
-        }
-        ctx.putImageData(img, 0, 0);
-      };
-      noiseRaf = requestAnimationFrame(draw);
-    } else if (!on && noiseRaf) {
-      cancelAnimationFrame(noiseRaf);
-      noiseRaf = 0;
-      cv.style.opacity = '0';
-    }
-  }
+
   let lastFxIdx = -1;
   const unknownFxWarned = new Set();
+  function playTimed(ef, frameNo) {
+    const code = ef.code;
+    if (code === FX.stop) {
+      for (const s of Object.values(timedScreen)) s.cancel();
+      return;
+    }
+    if (FLASH_COLOR[code]) return flash(els.fxLayer, FLASH_COLOR[code], Math.max(120, ef.dur || 300));
+    if (SHAKE_STRENGTH[code]) return shake(els.shakeEl, SHAKE_STRENGTH[code], Math.max(120, ef.dur || 500));
+    if (timedScreen[code]) return timedScreen[code].playFor(ef.dur);
+    if (code === FX.eyeCatch) return playEyeCatch(ef.dur);
+    if (assetRefs.getScenarioVfxName(code)) return playVfx(code, ef.dur);
+    if (!unknownFxWarned.has(code)) {
+      unknownFxWarned.add(code);
+      console.warn('[tp] 未対応の演出コード', code, 'frame=', frameNo);
+    }
+  }
   function playFrameEffect(fr, idx) {
-    const shakeEl = els.shakeEl,
-      fx = els.fxLayer;
-    if (els.bandTop) els.bandTop.classList.toggle('show', !!fr.band);
-    if (els.bandBottom) els.bandBottom.classList.toggle('show', !!fr.band);
-    setNoise(!!fr.noise);
-    if (shakeEl) shakeEl.classList.remove('fxShake');
-    if (fx) {
-      fx.style.transition = 'none';
-      fx.style.opacity = '0';
+    const held = fr.heldFx || {};
+    band.hold(!!held.band);
+    line.hold(!!held.line);
+    noise.hold(!!held.noise);
+    if (els.shakeEl) els.shakeEl.classList.remove('fxShake');
+    if (els.fxLayer) {
+      els.fxLayer.style.transition = 'none';
+      els.fxLayer.style.opacity = '0';
     }
     if (lastFxIdx === idx) return;
     lastFxIdx = idx;
-    for (const ef of fr.effects || []) {
-      const dur = Math.max(120, ef.dur || (ef.code >= 6 && ef.code <= 8 ? 500 : 300));
-      if (ef.code === 4) flash(fx, '#fff', dur);
-      else if (ef.code === 5) flash(fx, '#ff0000', dur);
-      else if (SHAKE_STRENGTH[ef.code]) shake(shakeEl, SHAKE_STRENGTH[ef.code], dur);
-      else if (ef.code === 9) concLine(ef.dur || 1500, 50);
-      else if (ef.code === 10) eyeCatch(ef.dur > 0 ? ef.dur : 2000);
-      else if (ef.code >= 11 && ef.code <= 18) playVfx(ef.code, ef.dur);
-      else if (!KNOWN_EFFECT_CODES.has(ef.code) && !unknownFxWarned.has(ef.code)) {
-        unknownFxWarned.add(ef.code);
-        console.warn('[tp] 未対応の演出コード', ef.code, 'frame=', fr && fr.i);
-      }
-    }
+    for (const ef of fr.effects || []) playTimed(ef, fr && fr.i);
   }
-  return {
-    playFrameEffect,
-    applyAmbient,
-    applyInsert,
-    clearVfx,
-    clearLines,
-    clearEye,
-    setNoise,
-    resetFxIdx: () => {
-      lastFxIdx = -1;
-    },
-    dispose: () => {
+
+  function reset() {
+    vfxGen++;
+    if (vfxPlayer) vfxPlayer.stop();
+    if (ambientPlayer) ambientPlayer.stop();
+    cancelEyeCatch();
+    ambientKey = null;
+    if (els.insertEl) els.insertEl.style.display = 'none';
+    for (const s of Object.values(timedScreen)) s.cancel();
+    lastFxIdx = -1;
+  }
+  function dispose() {
+    reset();
+    for (const s of Object.values(timedScreen)) s.dispose();
+    for (const p of [vfxPlayer, ambientPlayer, eyeCatchPlayer])
       try {
-        if (vfxPlayer && vfxPlayer.dispose) vfxPlayer.dispose();
-      } catch (e) {}
-      try {
-        if (ambientPlayer && ambientPlayer.dispose) ambientPlayer.dispose();
-      } catch (e) {}
-      vfxPlayer = null;
-      ambientPlayer = null;
-    },
-  };
+        if (p && p.dispose) p.dispose();
+      } catch (e) {
+        noteFailure('シーン演出', 'VFX破棄', e);
+      }
+    vfxPlayer = null;
+    ambientPlayer = null;
+    eyeCatchPlayer = null;
+  }
+  return { playFrameEffect, applyAmbient, applyInsert, reset, dispose };
 }
 
 export const sceneEffects = { create };

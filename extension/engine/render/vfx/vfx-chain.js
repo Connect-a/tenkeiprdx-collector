@@ -48,7 +48,7 @@ export function createLayerChain(io) {
     for (const lk of links) {
       let f = null;
       try {
-        f = io.makeFx(lk.bytes, { texByMatPid: lk.texByMatPid, loop: loop && links.length === 1 });
+        f = io.makeFx(lk.bytes, { texByMatPid: lk.texByMatPid, loop: loop && links.length === 1, state: lk.state || null });
       } catch (e) {
         noteBuildFailure('chainLink', e);
       }

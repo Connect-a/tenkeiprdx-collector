@@ -44,7 +44,12 @@ const _scV = new THREE.Vector3();
 const _scQ = new THREE.Quaternion();
 const _scQ2 = new THREE.Quaternion();
 
-export function composeChain(segs, animByPath, t, outPos, outQuat, outScale) {
+const getClipTime = (a, t) => {
+  if (a.hold) return t;
+  return a.dur > 0.01 ? t % a.dur : t;
+};
+
+export function composeChain(segs, animByPath, t, outPos, outQuat, outScale, outOwnScale) {
   _scP.set(0, 0, 0);
   _scQ.set(0, 0, 0, 1);
   _scS.set(1, 1, 1);
@@ -58,7 +63,7 @@ export function composeChain(segs, animByPath, t, outPos, outQuat, outScale) {
       gz = sg.scale.z;
     _scQ2.set(sg.rot.x, sg.rot.y, sg.rot.z, sg.rot.w);
     if (a) {
-      const tt = a.dur > 0.01 ? t % a.dur : t;
+      const tt = getClipTime(a, t);
       if (a.posKeys) {
         lx = sampleAxis(a.posKeys[0], tt, lx);
         ly = sampleAxis(a.posKeys[1], tt, ly);
@@ -78,6 +83,7 @@ export function composeChain(segs, animByPath, t, outPos, outQuat, outScale) {
     _scP.add(_scV);
     _scQ.multiply(_scQ2);
     _scS.set(_scS.x * gx, _scS.y * gy, _scS.z * gz);
+    if (outOwnScale) outOwnScale.set(gx, gy, gz);
   }
   if (outPos) outPos.copy(_scP);
   if (outQuat) outQuat.copy(_scQ);
@@ -91,7 +97,7 @@ export function createSpinNodes(group, transformAnims) {
   for (const a of transformAnims || []) {
     const node = new THREE.Group();
     group.add(node);
-    nodes.set(a.path, { node, anim: a, chain: a.chain && a.chain.length ? a.chain : null });
+    nodes.set(a.path, { node, anim: a, chain: a.chain && a.chain.length ? a.chain : null, ownScale: new THREE.Vector3(1, 1, 1) });
   }
   let elapsed = 0;
   const advance = (dt) => {
@@ -99,17 +105,24 @@ export function createSpinNodes(group, transformAnims) {
     for (const sp of nodes.values()) {
       const a = sp.anim;
       if (sp.chain) {
-        composeChain(sp.chain, animByPath, elapsed, sp.node.position, sp.node.quaternion, sp.node.scale);
+        composeChain(sp.chain, animByPath, elapsed, sp.node.position, sp.node.quaternion, sp.node.scale, sp.ownScale);
         continue;
       }
       const es = a.eulerStatic || [0, 0, 0];
       if (a.keys && a.keys.length) {
-        const val = sampleKeys(a.keys, elapsed % (a.dur > 0.01 ? a.dur : 10));
+        const t = a.hold ? elapsed : elapsed % (a.dur > 0.01 ? a.dur : 10);
+        const val = sampleKeys(a.keys, t);
         unityEulerQuat(sp.node.quaternion, a.axis === 0 ? val : es[0], a.axis === 1 ? val : es[1], a.axis === 2 ? val : es[2]);
       }
     }
   };
-  return { nodes, animByPath, advance };
+  const setAnims = (list) => {
+    animByPath.clear();
+    for (const a of list || []) animByPath.set(a.path, a);
+    for (const [path, sp] of nodes) sp.anim = animByPath.get(path) || { path, dur: 0 };
+    elapsed = 0;
+  };
+  return { nodes, animByPath, advance, setAnims };
 }
 
 export const _testing = { unityEulerQuat, sampleKeys };

@@ -49,6 +49,38 @@
   display: block;
 }
 
+#playwrap.combined {
+  display: flex;
+  flex-direction: column;
+}
+
+#playwrap.combined .tabbar {
+  display: none;
+}
+
+#playwrap.combined #story {
+  order: 1;
+}
+
+#playwrap.combined #image {
+  order: 2;
+  margin-top: 20px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line, #3a3a44);
+}
+
+#playwrap.combined #image::before {
+  content: 'イメージ';
+  display: block;
+  margin-bottom: 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+body.stagemax #playwrap.combined #image {
+  display: none;
+}
+
 .epsearchbar {
   display: flex;
   align-items: center;

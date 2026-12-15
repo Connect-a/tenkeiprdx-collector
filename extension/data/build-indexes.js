@@ -1071,8 +1071,8 @@ function catalogDeps(catalogs) {
     folder = {},
     matByModel = {},
     matVar = {},
-    vfxSe = {};
-  if (!b64ToBytes) return { deps, folder, matByModel, matVar, vfxSe };
+    vfxDeps = {};
+  if (!b64ToBytes) return { deps, folder, matByModel, matVar, vfxDeps };
   const relOf = (s) => {
     const m = mapPath(s);
     return m ? toRel(m) : null;
@@ -1112,8 +1112,11 @@ function catalogDeps(catalogs) {
       const self = ids[e.iid];
       const dl = bk[e.depKey].map((x) => ent[x] && ids[ent[x].iid]).filter((s) => typeof s === 'string' && s.endsWith('.bundle'));
       const depRels = dl.map(relOf).filter(Boolean);
-      const seRels = depRels.filter((r) => VFXSE_REL_RE.test(r));
-      if (seRels.length) for (const r of depRels) if (VFX_REL_RE.test(r)) vfxSe[r] = [...new Set([...(vfxSe[r] || []), ...seRels])].sort();
+      for (const r of depRels) {
+        if (!VFX_REL_RE.test(r)) continue;
+        const others = depRels.filter((d) => d !== r);
+        if (others.length) vfxDeps[r] = [...new Set([...(vfxDeps[r] || []), ...others])].sort();
+      }
       const am = typeof self === 'string' && self.match(matAddrRe);
       if (am) {
         const mats = dl.map(relOf).filter((r) => r && matRelRe.test(r));
@@ -1141,8 +1144,9 @@ function catalogDeps(catalogs) {
       if (extra.length) deps[modelId] = [...new Set([...(deps[modelId] || []), ...extra])];
     }
   }
-  return { deps, folder, matByModel, matVar, vfxSe };
+  return { deps, folder, matByModel, matVar, vfxDeps };
 }
+const getVfxSeRels = (vfxDepsByVfx, vfxRel) => ((vfxRel && vfxDepsByVfx[vfxRel]) || []).filter((r) => VFXSE_REL_RE.test(r));
 function other2dRels(master, assets) {
   const ai = assets.assetIndex || {};
   const chars = master.characters || {};
@@ -1270,7 +1274,7 @@ function charSkillEffects(master, assets, charId) {
   const sm = master.skillMaster || {};
   const shared = new Set(master.sharedEffects || []);
   const vfxByName = assets.vfxByName || {};
-  const vfxSeByVfx = assets.vfxSeByVfx || {};
+  const vfxDepsByVfx = assets.vfxDepsByVfx || {};
   const ranges = master.skillRanges || {};
   const metaOf = (sk) => (sk.meta ? { ...sk.meta, targetCells: ranges[String(sk.meta.targetRangeId)] || null, effectCells: ranges[String(sk.meta.effectRangeId)] || null } : null);
   const seen = new Set();
@@ -1278,7 +1282,7 @@ function charSkillEffects(master, assets, charId) {
   const sharedOut = [];
   const linkOf = (eff, slot) => {
     const vfxRel = vfxByName[eff.toLowerCase()] || null;
-    return { effect: eff, slot, vfxRel, seRels: (vfxRel && vfxSeByVfx[vfxRel]) || [] };
+    return { effect: eff, slot, vfxRel, seRels: getVfxSeRels(vfxDepsByVfx, vfxRel) };
   };
   for (const s of skills) {
     const sk = sm[s.skillId];
@@ -1319,7 +1323,7 @@ function compose({ recs, catalogIds, catalogObjs }) {
   const master = masterIndexes(recs || []);
   const assets = catalogIndexes(catalogIds || []);
   const cd = catalogDeps(catalogObjs || []);
-  assets.vfxSeByVfx = cd.vfxSe;
+  assets.vfxDepsByVfx = cd.vfxDeps;
   const depRels = new Set(Object.values(cd.deps || {}).flat());
   if (depRels.size && assets.battleFieldRels) assets.battleFieldRels = assets.battleFieldRels.filter((rel) => !depRels.has(rel));
   for (const [id, mats] of Object.entries(cd.matByModel || {})) {

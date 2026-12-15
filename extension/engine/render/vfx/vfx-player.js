@@ -459,6 +459,18 @@ export function createVfxPlayer(canvas, opt0) {
   const setSpeed = (v) => {
     playSpeed = Number(v) > 0 ? Number(v) : 1;
   };
+  const playState = (name) => {
+    let isPlayed = false;
+    for (const L of chain.layers) if (L.fx.playState && L.fx.playState(name)) isPlayed = true;
+    return isPlayed;
+  };
+  const getStateDuration = (name) => {
+    for (const L of chain.layers) {
+      const d = L.fx.getStateDuration ? L.fx.getStateDuration(name) : 0;
+      if (d > 0) return d;
+    }
+    return 0;
+  };
   let envSrc = null,
     envRTSrc = null;
   const setEnvironment = (cube, avg, light) => {
@@ -488,6 +500,6 @@ export function createVfxPlayer(canvas, opt0) {
       notePlayFailure('environment', e);
     }
   }
-  return { play, stop, dispose, showIdle, setGameCamera, setOnUserCamera, setSpeed, setEnvironment, setPaused, isPaused, setCues, setExtraObjects, timeline };
+  return { play, stop, dispose, showIdle, setGameCamera, setOnUserCamera, setSpeed, setEnvironment, setPaused, isPaused, setCues, setExtraObjects, timeline, playState, getStateDuration };
 }
 

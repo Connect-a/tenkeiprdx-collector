@@ -35,7 +35,7 @@ export function createStaticMeshBuilder(ctx) {
     pre.parent.add(mesh);
     const gateKeys = pre.gateKeys;
     if (gateKeys && !ctx.activeAt(gateKeys, 0)) mesh.visible = false;
-    items.push({ mesh, gateKeys });
+    items.push({ mesh, gateKeys, path: node.path, goActive: node.goActive });
   };
   const disposeMaterials = () => {
     for (const m of matCache.values()) {

@@ -1,11 +1,11 @@
 import { collectionRepository } from '../../data/collection.js';
 import { playerState } from '../runtime/player-state.js';
-import { isTargetRoute, defaultSection } from '../runtime/router.js';
+import { isTargetRoute, defaultSection, normalizeSection, parseRoute } from '../runtime/router.js';
 import { navTo } from '../runtime/router-controller.js';
 import { pendingScan, beginScan } from '../runtime/state-refresh.js';
 import { toast } from '../ui/notifier.js';
 import { openRoster } from './roster-view.js';
-import { openCharacter, showSection } from './detail-view.js';
+import { openCharacter, showSection, hasPlayableEpisodes, refreshOpenEpisodes } from './detail-view.js';
 import { showDownloadPrompt } from './download-ui.js';
 import { rosterModel } from './roster-ui.js';
 
@@ -59,10 +59,22 @@ export async function applyRoute(r) {
     return;
   }
   playerState.rosterKind = r.rosterKind;
-  if (playerState.viewKey() !== String(r.id) && !(await openById(r.id))) {
+  if ((r.isReload || playerState.viewKey() !== String(r.id)) && !(await openById(r.id))) {
     openRoster(r.rosterKind);
     return;
   }
   if (playerState.viewKey() !== String(r.id)) return;
-  await showSection(r.id, r.section || defaultSection(r.rosterKind), r.epId);
+  await showSection(r.id, normalizeSection(r.rosterKind, r.section) || defaultSection(r.rosterKind), r.epId);
+}
+
+export async function reloadCurrentView(folderKey) {
+  const r = parseRoute();
+  const key = String(folderKey);
+  if (playerState.rosterOpen || String(r.id || '') !== key || playerState.navId !== key) return;
+  const cur = playerState.cur;
+  if (cur && cur.folderKey === key && hasPlayableEpisodes(cur.meta)) {
+    await refreshOpenEpisodes(key);
+    return;
+  }
+  await applyRoute({ ...r, isReload: true });
 }

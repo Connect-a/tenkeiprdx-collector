@@ -8,6 +8,22 @@ const ZOOM_Y_REF = -200;
 const EMO_ALPHA_MIN = 0.003;
 const EMO_TAIL_SEC = 0.05;
 const FILL_FULL = 0.999;
+const SPEAKER_TINT = 1;
+const NON_SPEAKER_TINT = 0.5;
+const FRONT_POSITIONS = new Set([1, 3, 5]);
+const SKIN_NAMES = { 1: 'Base', 2: 'UR' };
+const DEFAULT_SKIN_NAME = 'Main';
+
+function applySkin(rec, skinCode) {
+  const name = SKIN_NAMES[skinCode] || DEFAULT_SKIN_NAME;
+  if (rec.skinName === name) return;
+  rec.skinName = name;
+  const skeleton = rec.skeleton;
+  const skin = skeleton.data.findSkin(name);
+  if (!skin) return;
+  skeleton.setSkin(skin);
+  skeleton.setSlotsToSetupPose();
+}
 
 function castTransform(detail, bounds, env, layout, advBone) {
   const zf = detail.zoom ? ZOOM_SCALE : 1;
@@ -24,7 +40,7 @@ function castTransform(detail, bounds, env, layout, advBone) {
     y: env.H * baseline + zoomOff,
     scaleX,
     scaleY: scale * zf,
-    dim: detail.speaking === false ? 0.5 : 1.0,
+    dim: detail.isSpeaking ? SPEAKER_TINT : NON_SPEAKER_TINT,
   };
 }
 
@@ -41,6 +57,21 @@ function emotionTransform(bone, offsetX, offsetY, mirrored) {
 export function createCastScene({ canvas, renderer, drawSkeleton, setAnim, emotionTexture, layout, refSize }) {
   const onStage = new Map();
   let exiting = [];
+  let drawOrder = [];
+
+  const moveToBack = (actor) => {
+    drawOrder = [actor, ...drawOrder.filter((other) => other !== actor)];
+  };
+  const moveToFront = (actor) => {
+    drawOrder = [...drawOrder.filter((other) => other !== actor), actor];
+  };
+  const applySiblingOrder = (characterList) => {
+    for (const actor of characterList) {
+      if (FRONT_POSITIONS.has(actor.detail.pos)) moveToFront(actor);
+      else moveToBack(actor);
+    }
+    for (const actor of characterList) if (actor.detail.isSpeaking) moveToFront(actor);
+  };
 
   const env = () => {
     const ref = refSize();
@@ -117,13 +148,17 @@ export function createCastScene({ canvas, renderer, drawSkeleton, setAnim, emoti
         sk.color.set(dim, dim, dim, motion.alpha);
         sk.updateWorldTransform();
       }
-      if (finished.length) exiting = exiting.filter((actor) => !finished.includes(actor));
+      if (finished.length) {
+        exiting = exiting.filter((actor) => !finished.includes(actor));
+        drawOrder = drawOrder.filter((actor) => !finished.includes(actor));
+      }
     },
     render({ nowMs }) {
-      const actors = allActors();
       renderer.begin();
-      for (const actor of actors) drawSkeleton(actor.rec.skeleton);
-      for (const actor of actors) if (actor.emotion) drawEmotion(actor, nowMs);
+      for (const actor of drawOrder) {
+        drawSkeleton(actor.rec.skeleton);
+        if (actor.emotion) drawEmotion(actor, nowMs);
+      }
       renderer.end();
     },
     renderMosaic() {},
@@ -132,6 +167,9 @@ export function createCastScene({ canvas, renderer, drawSkeleton, setAnim, emoti
     },
     setCast(list) {
       const seen = new Set();
+      const previousList = [...onStage.values()];
+      const framed = new Set();
+      const added = [];
       for (const detail of list) {
         if (!detail.rec || !(detail.rec.bounds.h > 0)) continue;
         setAnim(detail.rec, detail.unityAnim, true);
@@ -141,9 +179,11 @@ export function createCastScene({ canvas, renderer, drawSkeleton, setAnim, emoti
             const tr = appearTr(detail.appear);
             onStage.delete(detail.id);
             if (tr) {
+              actor.detail = detail;
               actor.tr = tr;
               exiting.push(actor);
-            }
+              framed.add(actor);
+            } else drawOrder = drawOrder.filter((other) => other !== actor);
           }
           continue;
         }
@@ -153,8 +193,12 @@ export function createCastScene({ canvas, renderer, drawSkeleton, setAnim, emoti
         else {
           actor = { rec: detail.rec, tr: appearTr(detail.appear), lastAction: 0, act: null, emotion: null };
           onStage.set(detail.id, actor);
+          drawOrder.push(actor);
+          added.push(actor);
         }
+        framed.add(actor);
         actor.detail = detail;
+        applySkin(detail.rec, detail.skin);
         applyTransform(actor);
         setEmotion(actor, detail.emo);
         if (detail.act && !ZOOM_ACTION_CODES.has(detail.act) && detail.act !== actor.lastAction) actor.act = { type: detail.act, t: 0, dur: actionDuration(detail.act) };
@@ -166,10 +210,12 @@ export function createCastScene({ canvas, renderer, drawSkeleton, setAnim, emoti
         onStage.delete(id);
         exiting.push(actor);
       }
+      applySiblingOrder([...previousList.filter((actor) => framed.has(actor)), ...added]);
     },
     clear() {
       onStage.clear();
       exiting = [];
+      drawOrder = [];
     },
   };
 }

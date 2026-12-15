@@ -215,9 +215,42 @@ function sortParticles(ps, mode, emitterObj, view) {
   for (let i = 0; i < n; i++) ps.particles[i] = live[i];
 }
 
+function keepAtWorldOrigin(obj) {
+  obj.updateMatrixWorld = function () {
+    this.matrixWorld.identity();
+    for (const c of this.children) c.updateMatrixWorld(true);
+  };
+  obj.updateWorldMatrix = function (updateParents, updateChildren) {
+    this.matrixWorld.identity();
+    if (updateChildren) for (const c of this.children) c.updateWorldMatrix(false, true);
+  };
+}
+
+const ALWAYS_ON = [[0, 1, 0, 0, 0]];
+const ALWAYS_OFF = [[0, 0, 0, 0, 0]];
+const isUnderPath = (path, p) => path === p || path.startsWith(p + '/');
+
+function getStateGateKeys(gate, path, goActive) {
+  if (!gate || !path) return goActive === false ? [ALWAYS_OFF] : [ALWAYS_ON];
+  const keys = [];
+  let isSelfDriven = false;
+  for (const tl of gate.timeline) {
+    if (!isUnderPath(path, tl.path)) continue;
+    keys.push(tl.keys);
+    if (tl.path === path) isSelfDriven = true;
+  }
+  if (gate.inactive.some((p) => isUnderPath(path, p))) return [ALWAYS_OFF];
+  if (gate.emission.some(([p, v]) => v <= 1e-4 && isUnderPath(path, p))) return [ALWAYS_OFF];
+  if (gate.defaultActive.includes(path)) isSelfDriven = true;
+  if (!isSelfDriven && goActive === false) return [ALWAYS_OFF];
+  return keys.length ? keys : [ALWAYS_ON];
+}
+
 function createSceneVfx(bytes, opt) {
-  const data = vfxParse.parseVfx(bytes);
+  const startState = (opt && opt.state) || null;
+  const data = vfxParse.parseVfx(bytes, { allStates: !!startState });
   if (!data) return null;
+  const states = data.states || null;
   const hasSystems = !!(data.systems && data.systems.length);
   const hasCamera = !!(data.cameras && data.cameras.length);
   const hasEvents = !!(data.clipEvents && data.clipEvents.length);
@@ -241,7 +274,9 @@ function createSceneVfx(bytes, opt) {
   };
   const gTimeline = (gate && gate.timeline) || [];
   const gateDur = (gate && gate.duration) || 0;
-  const scheduleFor = (p) => {
+  let curState = states ? states.find((s) => s.name === startState) || states.find((s) => s.isDefault) || states[0] : null;
+  const scheduleFor = (p, goActive) => {
+    if (curState) return getStateGateKeys(curState.gate, p, goActive);
     if (!p || !gTimeline.length) return null;
     const out = [];
     for (const tl of gTimeline) if (p === tl.path || p.startsWith(tl.path + '/')) if (tl.keys && tl.keys.length > 1) out.push(tl.keys);
@@ -289,11 +324,13 @@ function createSceneVfx(bytes, opt) {
   const group = new THREE.Group();
   if ((data.systems || []).some((s) => litEntry(texByMatPid, s))) addSceneLights(group, envLight(vfx.env));
   const batch = new TQ.BatchedRenderer();
+  keepAtWorldOrigin(batch);
   group.add(batch);
-  const { nodes: spinNodes, animByPath, advance: advanceSpins } = createSpinNodes(group, data.transformAnims);
+  const { nodes: spinNodes, animByPath, advance: advanceSpins, setAnims: setSpinAnims } = createSpinNodes(group, data.transformAnims);
+  if (curState) setSpinAnims(curState.transformAnims);
   const matAnimByPath = new Map();
   for (const a of data.matAnims || []) matAnimByPath.set(a.path, a);
-  const showAll = !data.systems.some((s) => (s.renderMode | 0) !== 5 && !gateHidden(s.path) && !goHidden(s));
+  const showAll = !!curState || !data.systems.some((s) => (s.renderMode | 0) !== 5 && !gateHidden(s.path) && !goHidden(s));
   const systems = [];
   const buildFailures = [];
   const failBuild = (rec) => {
@@ -306,7 +343,8 @@ function createSceneVfx(bytes, opt) {
   const undoSpinScale = () => {
     for (const u of unscaled) {
       const n = u.node.scale;
-      u.obj.scale.set(Math.abs(n.x) > 1e-6 ? u.s.x / n.x : u.s.x, Math.abs(n.y) > 1e-6 ? u.s.y / n.y : u.s.y, Math.abs(n.z) > 1e-6 ? u.s.z / n.z : u.s.z);
+      const s = u.ownScale || u.s;
+      u.obj.scale.set(Math.abs(n.x) > 1e-6 ? s.x / n.x : s.x, Math.abs(n.y) > 1e-6 ? s.y / n.y : s.y, Math.abs(n.z) > 1e-6 ? s.z / n.z : s.z);
     }
   };
   let depthWriters = 0;
@@ -340,7 +378,7 @@ function createSceneVfx(bytes, opt) {
       return {
         hidden: !showAll && (gateHidden(node.path) || goHidden(node)),
         entry,
-        gateKeys: scheduleFor(node.path),
+        gateKeys: scheduleFor(node.path, node.goActive),
         spin,
         parent: (spin && spin.node) || group,
         order: drawOrder(entry, node),
@@ -358,6 +396,8 @@ function createSceneVfx(bytes, opt) {
       try {
         const cm = makeLocalQuad(sys, texByMatPid, makeMat);
         cm.gateKeys = pre.gateKeys;
+        cm.path = sys.path;
+        cm.goActive = sys.goActive;
         group.add(cm.mesh);
         clawAnims.push(cm);
       } catch (e) {
@@ -407,10 +447,11 @@ function createSceneVfx(bytes, opt) {
       e.name = sys.name || '';
       e.userData.tpPath = sys.path;
       (spin ? spin.node : group).add(e);
-      if (spin && localMode) unscaled.push({ obj: e, s, node: spin.node });
+      const ownScale = spin && sys.animParent === sys.path ? spin.ownScale : null;
+      if (spin && localMode) unscaled.push({ obj: e, s, node: spin.node, ownScale });
       const speed = Number(sys.ps && sys.ps.simulationSpeed) > 0 ? Number(sys.ps.simulationSpeed) : 1;
-      const gateKeys = scheduleFor(sys.path);
-      const ent = { ps, speed, gateKeys, on: true, delay, playAt: delay || null };
+      const gateKeys = scheduleFor(sys.path, sys.goActive);
+      const ent = { ps, speed, gateKeys, on: true, delay, playAt: delay || null, path: sys.path, goActive: sys.goActive };
       if (ps.behaviors && ps.behaviors.some((b) => b && b.type === 'tp-inheritvel')) {
         ps.tpEmitterVel = new THREE.Vector3();
         inheritVel.push({ ps, obj: e, prev: null, world: new THREE.Vector3() });
@@ -452,13 +493,13 @@ function createSceneVfx(bytes, opt) {
           te.userData.tpPath = sys.path;
           te.userData.tpTrail = 1;
           (spin ? spin.node : group).add(te);
-          if (spin && localMode) unscaled.push({ obj: te, s, node: spin.node });
+          if (spin && localMode) unscaled.push({ obj: te, s, node: spin.node, ownScale });
           attachTrailSync(ps, tps, sys.ps && sys.ps.TrailModule);
           if (speed !== 1) {
             const synced = tps.update.bind(tps);
             tps.update = (d) => synced(d * speed);
           }
-          const tent = { ps: tps, speed, gateKeys, on: ent.on, delay: 0, playAt: null };
+          const tent = { ps: tps, speed, gateKeys, on: ent.on, delay: 0, playAt: null, path: sys.path, goActive: sys.goActive };
           if (!ent.on) {
             tps.pause();
             tps.particleNum = 0;
@@ -515,6 +556,21 @@ function createSceneVfx(bytes, opt) {
   const events = interpretClipEvents(data.clipEvents, data.animGate, data.audioClips);
   const backgroundVisible = () => (events.background.length ? backgroundVisibleAt(events.background, gateDur > 0.01 ? elapsed % gateDur : elapsed) : true);
   let elapsed = 0;
+  const getGateTime = () => {
+    if (curState) return curState.loop && curState.duration > 0.01 ? elapsed % curState.duration : elapsed;
+    return gateDur > 0.01 ? elapsed % gateDur : elapsed;
+  };
+  const applyState = (st) => {
+    curState = st;
+    for (const ent of systems) {
+      if (ent.playAt != null) ent.playAt -= elapsed;
+      ent.gateKeys = scheduleFor(ent.path, ent.goActive);
+    }
+    for (const c of clawAnims) c.gateKeys = scheduleFor(c.path, c.goActive);
+    for (const sm of staticMeshes.items) sm.gateKeys = scheduleFor(sm.path, sm.goActive);
+    elapsed = 0;
+    setSpinAnims(st.transformAnims);
+  };
   return {
     group,
     cameras: camTrack.cameras,
@@ -532,7 +588,7 @@ function createSceneVfx(bytes, opt) {
     motionEvents: events.motions,
     soundEvents: events.sounds,
     textEvents: events.texts,
-    duration: events.duration,
+    duration: curState ? 0 : events.duration,
     chainAt: events.chainAt,
     effectCues: events.effectCues,
     buildFailures,
@@ -543,9 +599,20 @@ function createSceneVfx(bytes, opt) {
     modificator: data.modificator == null ? null : data.modificator | 0,
     placement: placementLabel(data.modificator),
     updateErrors,
+    stateNames: states ? states.map((s) => s.name).filter(Boolean) : [],
+    getStateDuration: (name) => {
+      const st = states && states.find((s) => s.name === name);
+      return st ? st.duration : 0;
+    },
+    playState: (name) => {
+      const st = states && states.find((s) => s.name === name);
+      if (!st) return false;
+      applyState(st);
+      return true;
+    },
     update: (dt) => {
       elapsed += dt;
-      const gt = gateDur > 0.01 ? elapsed % gateDur : elapsed;
+      const gt = getGateTime();
       for (const ent of systems) {
         if (ent.gateKeys) {
           const on = activeAt(ent.gateKeys, gt);
@@ -606,6 +673,7 @@ function createSceneVfx(bytes, opt) {
       for (const ent of systems) n += ent.ps.particleNum || 0;
       for (const c of clawAnims) if (c.mesh && c.mesh.visible) n++;
       for (const sm of staticMeshes.items) if (sm.mesh.visible) n++;
+      if (curState) return Math.max(1, n);
       return n;
     },
     dispose: () => {

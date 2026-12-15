@@ -16,7 +16,7 @@ import { noteFailure } from '../../core/failures.js';
 
 const DL_INTERVALS = [5, 30, 60, 180];
 const bulkOpts = { overwrite: false, dlIntervalSec: 180 };
-const QUEST_KINDS = new Set(['main', 'event']);
+const QUEST_KINDS = new Set(['main', 'event', 'offline']);
 const PHASE_LABEL = { running: '実行中', done: '完了', stopped: '停止', error: 'エラー' };
 let _bulkTick = null;
 let _starting = false;

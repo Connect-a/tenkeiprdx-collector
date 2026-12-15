@@ -74,7 +74,7 @@ const THRESH_FRAG =
   ' float soft = clamp(br - threshold + knee, 0.0, 2.0*knee);\n' +
   ' soft = soft*soft / (4.0*knee + 1e-4);\n' +
   ' float w = max(soft, br - threshold) / max(br, 1e-4);\n' +
-  ' gl_FragColor = vec4(c.rgb * w, 1.0); }';
+  ' gl_FragColor = vec4(c.rgb * w, br * w); }';
 const BLUR_FRAG =
   'uniform sampler2D t; uniform vec2 dir; varying vec2 vUv;\n' +
   'void main(){ vec4 c = texture2D(t,vUv)*0.227027;' +

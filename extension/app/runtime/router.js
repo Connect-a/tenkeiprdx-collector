@@ -1,4 +1,4 @@
-const ROUTE_KINDS = ['character', 'main', 'event', 'special', 'home', 'other', 'item', 'monster', 'other2d'];
+const ROUTE_KINDS = ['character', 'main', 'event', 'special', 'offline', 'home', 'other', 'item', 'monster', 'other2d'];
 const TARGET_KINDS = ['home', 'other', 'monster'];
 
 const dec = (s) => {
@@ -33,7 +33,19 @@ export function routeKey({ rosterKind, id, section, epId }) {
   return `${rosterKind}|${id || ''}|${sec}|${(sec && epId) || ''}`;
 }
 
-export const defaultSection = (rosterKind) => (rosterKind === 'character' ? 'image' : 'story');
+const TABBED_KINDS = ['character'];
+const COMBINED_SECTIONS = ['story', 'image'];
+
+export const hasSectionTabs = (rosterKind) => TABBED_KINDS.includes(rosterKind);
+
+export const getVisibleSections = (rosterKind, section) => (hasSectionTabs(rosterKind) ? [section] : COMBINED_SECTIONS);
+
+export function normalizeSection(rosterKind, section) {
+  if (!section || hasSectionTabs(rosterKind)) return section;
+  return COMBINED_SECTIONS[0];
+}
+
+export const defaultSection = (rosterKind) => (hasSectionTabs(rosterKind) ? 'image' : COMBINED_SECTIONS[0]);
 
 export function isTargetRoute(rosterKind) {
   return TARGET_KINDS.includes(rosterKind);
