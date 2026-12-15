@@ -3,6 +3,8 @@ import { getById } from '../../core/dom.js';
 import { dispatchPanels } from '../runtime/panel-state.js';
 import { audioScene } from '../runtime/audio-scene.js';
 import { refreshSharedNotice } from './shared-notice.js';
+import { playerState } from '../runtime/player-state.js';
+import { getVisibleSections, hasSectionTabs } from '../runtime/router.js';
 
 const EMPTY_IDLE = '「キャラ一覧」から選択してください。';
 
@@ -26,9 +28,6 @@ export function setStageMax(on) {
 
 export function applyKindTabs(rosterKind) {
   const charOnly = rosterKind === 'character';
-  document.querySelectorAll('.tab').forEach((t) => {
-    t.style.display = charOnly || t.dataset.tab !== 'voice' ? '' : 'none';
-  });
   for (const id of ['show3d', 'showSpine']) {
     const lb = getById(id) && getById(id).closest('label');
     if (lb) lb.style.display = charOnly ? '' : 'none';
@@ -38,14 +37,17 @@ export function applyKindTabs(rosterKind) {
 }
 
 export function switchTab(name) {
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === name));
-  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', p.id === name));
-  if (name !== 'story') {
+  const visible = getVisibleSections(playerState.rosterKind, name);
+  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', visible.includes(t.dataset.tab)));
+  document.querySelectorAll('.panel').forEach((p) => p.classList.toggle('active', visible.includes(p.id)));
+  getById('playwrap').classList.toggle('combined', !hasSectionTabs(playerState.rosterKind));
+  const isStoryVisible = visible.includes('story');
+  if (!isStoryVisible) {
     setStageMax(false);
     audioScene.set({ storyPlaying: false });
   }
-  dispatchPanels('onTabSwitched', name);
-  if (name === 'story') refreshSharedNotice();
+  dispatchPanels('onTabSwitched', visible);
+  if (isStoryVisible) refreshSharedNotice();
 }
 
 export function updateCdnReset() {

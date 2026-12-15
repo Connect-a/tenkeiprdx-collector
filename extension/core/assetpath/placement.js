@@ -54,10 +54,10 @@ export const EPISODE_FILE = {
 
 export const SHARED_FILE = {
   master: 'masterdata.bin',
+  offlineMaster: 'offline_masterdata.bin',
   user: 'user.bin',
   catalogDir: 'catalogs',
   catalog: (name) => SHARED_FILE.catalogDir + '/' + name,
-  vfxCatalog: 'catalogs/vfx_catalog.json',
   staticsDir: 'statics',
   statics: (name) => SHARED_FILE.staticsDir + '/' + name,
   gachaMissing: 'statics/_gacha_missing.json',

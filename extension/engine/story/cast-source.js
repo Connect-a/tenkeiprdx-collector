@@ -2,7 +2,7 @@ import { fileStore } from '../../core/fsdir.js';
 import { assetStore, AREA } from '../../data/asset-store.js';
 import { ensureIndexes } from '../../data/index-store.js';
 import { DIRS } from '../../core/dirs.js';
-import { CAST_CATS, castRelOf } from '../../data/character-meta.js';
+import { CAST_CATS, findCastRel, castRelOf } from '../../data/character-meta.js';
 
 export function createCastSource(readBundle) {
   let folders = null;
@@ -23,7 +23,7 @@ export function createCastSource(readBundle) {
     const a = idx && idx.assets.assetIndex[id];
     if (!a) return null;
     for (const cat of CAST_CATS) {
-      const rel = (a[cat] || [])[0];
+      const rel = findCastRel(a[cat], id);
       if (!rel) continue;
       let b = null;
       try {
@@ -45,7 +45,7 @@ export function createCastSource(readBundle) {
   async function fromShared(id) {
     const idx = await indexes();
     if (!idx) return null;
-    const rel = castRelOf(idx.assets.assetIndex[id]);
+    const rel = castRelOf(idx.assets.assetIndex[id], id);
     if (!rel) return null;
     return await assetStore.readAsset(DIRS.shared, rel);
   }

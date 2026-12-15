@@ -13,12 +13,12 @@ function create(host, opts) {
 
   const bgEl = mk('div', 'bgLayer', host);
   const canvas = mk('canvas', 'glLayer', host);
+  const noiseLayer = mk('canvas', 'noiseLayer', host);
   const ui = mk('div', 'uiLayer', host);
-  const noiseLayer = mk('canvas', 'noiseLayer', ui);
   const lineLayer = mk('canvas', 'lineLayer', ui);
-  const eyeLayer = mk('canvas', 'eyeLayer', ui);
   const ambientLayer = mk('canvas', 'vfxLayer', ui);
   const vfxLayer = mk('canvas', 'vfxLayer', ui);
+  const eyeCatchLayer = mk('canvas', 'vfxLayer eyeCatchLayer', ui);
   const bandTop = mk('div', 'bandBar bandTop', ui);
   const bandBottom = mk('div', 'bandBar bandBottom', ui);
   const fxLayer = mk('div', 'fxLayer', ui);
@@ -61,7 +61,7 @@ function create(host, opts) {
     bgm = mk('audio', null, host);
   bgm.loop = true;
 
-  const els = { speaker, text, meta, prog, audio, se, bgm, fxLayer, noiseLayer, lineLayer, eyeLayer, ambientLayer, vfxLayer, insertEl, bandTop, bandBottom, shakeEl: host };
+  const els = { speaker, text, meta, prog, audio, se, bgm, fxLayer, noiseLayer, lineLayer, ambientLayer, vfxLayer, eyeCatchLayer, insertEl, bandTop, bandBottom, shakeEl: host };
   const setwin = settingsWindow.create(ui);
   let unsubSettings = null;
   const applyWindowStyle = () => {
@@ -81,7 +81,7 @@ function create(host, opts) {
     const scale = Math.min(hostW / REF_W, hostH / REF_H);
     const offX = (hostW - REF_W * scale) * 0.5;
     const offY = (hostH - REF_H * scale) * 0.5;
-    ui.style.transform = `translate(${offX}px,${offY}px) scale(${scale})`;
+    ui.style.transform = noiseLayer.style.transform = `translate(${offX}px,${offY}px) scale(${scale})`;
   };
   fit();
   if (typeof ResizeObserver !== 'undefined') {

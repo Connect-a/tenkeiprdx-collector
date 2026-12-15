@@ -1,4 +1,6 @@
-const KIND_TO_API = { character: 'Character', main: 'Quest', event: 'Quest', special: 'Special' };
+import { bundleName } from '../core/assetpath/paths.js';
+
+const KIND_TO_API = {character: 'Character', main: 'Quest', event: 'Quest', special: 'Special', offline: 'Offline' };
 const apiTypeForKind = (rosterKind) => KIND_TO_API[rosterKind] || null;
 const episodeIdOf = (ep) => ep && ep.episodeId;
 
@@ -13,9 +15,13 @@ const displayName = (meta) => {
 const voiceGalleryBundle = (vg) => (vg && vg.bundle) || null;
 
 export const CAST_CATS = ['spine', 'spinelight'];
-export const castRelOf = (assets) => {
+export const findCastRel = (rels, id) => {
+  const list = rels || [];
+  return list.find((rel) => bundleName(rel) === String(id)) || list[0] || null;
+};
+export const castRelOf = (assets, id) => {
   for (const cat of CAST_CATS) {
-    const rel = ((assets && assets[cat]) || [])[0];
+    const rel = findCastRel(assets && assets[cat], id);
     if (rel) return rel;
   }
   return null;

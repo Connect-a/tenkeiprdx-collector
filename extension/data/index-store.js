@@ -12,6 +12,7 @@ import { buildIndexes as BUILD_MOD } from './build-indexes.js';
 import { parseOrigin, saveOrigin, recoverOrigin, resolveOrigin } from './origin.js';
 import { CFG } from '../config.js';
 import { noteFailure } from '../core/failures.js';
+import { offlineStory } from './offline-story.js';
 
 const { assetRoot, fetchBytesRaw, apiFetchBytes } = networkClient;
 
@@ -120,7 +121,7 @@ async function fetchMasterRecords(prog) {
     const mbin = murl && (await fetchBytesRaw(murl));
     if (masterUsable(mbin, folder)) return mbin;
   } catch (e) {
-    noteFailure('索引の構築', 'API master 取得', e);
+    if (!(e && e.auth)) noteFailure('索引の構築', 'API master 取得', e);
   }
   if (CFG.masterDataFallbackUrl) {
     prog('マスターデータを配信元から取得中…');
@@ -144,9 +145,7 @@ let _recsCache = null;
 
 function masterRecords(mbin) {
   if (_recsBin === mbin && _recsCache) return _recsCache;
-  const dec = unityDecode.decodeUserBytes(mbin);
-  let recs = dec.length === 1 && Array.isArray(dec[0]) ? dec[0] : dec;
-  if (recs.length && Array.isArray(recs[0]) && Array.isArray(recs[0][0])) recs = recs[0];
+  const recs = unityDecode.decodeMasterRows(mbin);
   if (!Object.keys(BUILD_MOD.masterIndexes(recs).characters).length) throw new Error('ゲームのデータを読み取れませんでした。');
   _recsBin = mbin;
   _recsCache = recs;
@@ -334,9 +333,10 @@ async function buildIndexes(progress, masterBinIn, fromFolder) {
   const catalogs = await fetchCatalogs(await assetRoot(), prog);
   const base = catalogs.base;
   const built = BUILD_MOD.compose({ recs, catalogIds: catalogs.ids, catalogObjs: catalogs.objects });
+  const offlineIndex = await offlineStory.buildOfflineIndex(built.master, prog);
   prog('データの準備が完了しました');
   return {
-    master: built.master,
+    master: { ...built.master, offlineIndex },
     assets: { ...built.assets, altRel: catalogs.altRel || {} },
     meta: {
       modelDeps: built.modelDeps,

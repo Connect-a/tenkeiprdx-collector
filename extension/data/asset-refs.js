@@ -1,3 +1,5 @@
+import { unityDecode } from '../unity/decode.js';
+
 const list = (o, k) => (o && Array.isArray(o[k]) ? o[k] : []);
 
 function resolveVariationMaterial(matVar, modelId, variation, materials) {
@@ -89,4 +91,39 @@ function bgmParts(sceneAssets, name) {
   return plain ? { loop: plain, intro: null, plain, split: false } : null;
 }
 
-export const assetRefs = { imagesForCard, visualAssetsForCard, bgmParts, resolveVariationMaterial, resolveBattleWeaponMaterials, variationsOf };
+const SCENARIO_VFX_BY_EFFECT = {
+  10: 'MoveCut1',
+  11: 'D_Slash_01',
+  12: 'D_Slash_02',
+  13: 'D_Explosion_01',
+  14: 'D_Explosion_02',
+  15: 'D_Claw_01',
+  16: 'D_Claw_02',
+  17: 'D_Ray_01',
+  18: 'D_Ray_02',
+};
+
+function getScenarioVfxName(effectCode) {
+  return SCENARIO_VFX_BY_EFFECT[effectCode] || null;
+}
+
+function collectSceneVfxNames(cmds) {
+  const out = new Set();
+  for (const c of cmds || []) {
+    const fxName = getScenarioVfxName(c.effect);
+    if (fxName) out.add(fxName);
+    const amb = unityDecode.parseAmbientVfxCue(c.ambientVfx);
+    if (amb && amb.on) out.add(amb.name);
+  }
+  return out;
+}
+
+function findVfxRelByName(vfxByName, name) {
+  const key = String(name || '').toLowerCase();
+  if (!key || !vfxByName) return null;
+  if (vfxByName[key]) return vfxByName[key];
+  const alt = Object.keys(vfxByName).find((n) => n.startsWith(key + '_'));
+  return alt ? vfxByName[alt] : null;
+}
+
+export const assetRefs = { imagesForCard, visualAssetsForCard, bgmParts, resolveVariationMaterial, resolveBattleWeaponMaterials, variationsOf, getScenarioVfxName, collectSceneVfxNames, findVfxRelByName };

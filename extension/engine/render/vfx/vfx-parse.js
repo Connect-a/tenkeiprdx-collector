@@ -3,14 +3,14 @@ import { unitySf } from '../../../unity/unity-sf.js';
 import { buildMaterialMap } from './vfx-material-entry.js';
 import { matPropHash } from './parse/hash.js';
 import { readHierarchy } from './parse/hierarchy.js';
-import { readAnimatorGate, readClipRoles, readTransformAnims, readMatAnims, readCameraCurves, attachAnimNodes } from './parse/animation.js';
+import { readAnimatorGate, readAnimatorStates, readClipRoles, readTransformAnims, readMatAnims, readCameraCurves, attachAnimNodes } from './parse/animation.js';
 import { readClipEvents } from './parse/events.js';
 import { readControllers } from './parse/controller.js';
 import { readParticleSystems, readMeshRenderers, readTrailRenderers } from './parse/renderers.js';
 import { readMeshAssets } from './parse/assets.js';
 import { noteParseFailure } from './vfx-failures.js';
 
-function parseVfx(bytes) {
+function parseVfx(bytes, opt) {
   const readFail = new Map();
   const noteFail = (where, e) => {
     readFail.set(where, (readFail.get(where) || 0) + 1);
@@ -38,8 +38,10 @@ function parseVfx(bytes) {
   const clipIsOff = readClipRoles(ctx);
   const clipEvents = readClipEvents(ctx, clipIsOff);
   const cameraCurves = readCameraCurves(ctx, h, clipIsOff);
-  const transformAnims = readTransformAnims(ctx, h, clipIsOff);
   const matAnims = readMatAnims(ctx, h, clipIsOff);
+  const animStates = opt && opt.allStates ? readAnimatorStates(ctx, h) : null;
+  const states = animStates ? readStateAnims(ctx, h, animStates) : null;
+  const transformAnims = readTransformAnims(ctx, h, states ? () => false : clipIsOff);
   const findAnimParent = attachAnimNodes(h, transformAnims);
   const { cameras, modificator, audioClips, fbxSlots, post } = readControllers(ctx, h, cameraCurves);
   const systems = readParticleSystems(ctx, h, findAnimParent);
@@ -47,7 +49,18 @@ function parseVfx(bytes) {
   const trailNodes = readTrailRenderers(ctx, h);
   const { meshByPid, shapeTexByPid } = readMeshAssets(ctx, bytes, systems, meshNodes);
   const nodes = [...systems, ...meshNodes, ...trailNodes];
-  return { nodes, systems, meshNodes, trailNodes, meshByPid, shapeTexByPid, animGate, transformAnims, matAnims, cameras, fbxSlots, post, clipEvents, modificator, audioClips, readErrors: [...readFail.entries()] };
+  return { nodes, systems, meshNodes, trailNodes, meshByPid, shapeTexByPid, animGate, transformAnims, matAnims, cameras, fbxSlots, post, clipEvents, modificator, audioClips, states, readErrors: [...readFail.entries()] };
+}
+
+function readStateAnims(ctx, h, animStates) {
+  const { states, defaultIndex, referencedClips } = animStates;
+  const out = states.map((st, i) => {
+    const anims = readTransformAnims(ctx, h, (pid) => referencedClips.has(pid) && pid !== st.clipPid);
+    attachAnimNodes(h, anims);
+    for (const a of anims) a.hold = !st.loop;
+    return { ...st, isDefault: i === defaultIndex, transformAnims: anims };
+  });
+  return out.length > 1 ? out : null;
 }
 
 function getSubEmitterLinks(systems) {

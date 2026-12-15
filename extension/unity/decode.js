@@ -321,6 +321,38 @@ function decodeCSharpLz4(bytes, opts) {
 const decodeSceneBin = (binBytes) => decodeCSharpLz4(binBytes, { multiRoot: false, extTag: true });
 const decodeUserBytes = (bytes) => decodeCSharpLz4(bytes, { multiRoot: true, extTag: false });
 
+function decodeMasterRows(bytes) {
+  const dec = decodeUserBytes(bytes);
+  let rows = dec.length === 1 && Array.isArray(dec[0]) ? dec[0] : dec;
+  if (rows.length && Array.isArray(rows[0]) && Array.isArray(rows[0][0])) rows = rows[0];
+  return rows;
+}
+
+const LZ4_BLOCK_ARRAY_EXT = 98;
+const LZ4_RUN_MAX = 15;
+const LZ4_LEN_STEP = 255;
+
+function encodeLz4LiteralBlock(bytes) {
+  const head = [];
+  if (bytes.length < LZ4_RUN_MAX) head.push(bytes.length << 4);
+  else {
+    head.push(LZ4_RUN_MAX << 4);
+    let rest = bytes.length - LZ4_RUN_MAX;
+    for (; rest >= LZ4_LEN_STEP; rest -= LZ4_LEN_STEP) head.push(LZ4_LEN_STEP);
+    head.push(rest);
+  }
+  const out = new Uint8Array(head.length + bytes.length);
+  out.set(head, 0);
+  out.set(bytes, head.length);
+  return out;
+}
+
+function encodeSceneBin(scene) {
+  const body = MessagePack.encode(scene, { useBigInt64: true });
+  const lengths = MessagePack.encode(body.length);
+  return MessagePack.encode([new MessagePack.ExtData(LZ4_BLOCK_ARRAY_EXT, lengths), encodeLz4LiteralBlock(body)]);
+}
+
 function decodeSceneCommands(decoded) {
   const scene = decoded && decoded[0];
   const cmds = scene && scene[4];
@@ -422,6 +454,12 @@ function bgmCue(raw) {
   return { name, stop: !name || /nobgm/i.test(name), fade: val('Fade'), delay: val('Delay') };
 }
 
+function parseAmbientVfxCue(raw) {
+  if (typeof raw !== 'string' || !raw) return null;
+  const m = raw.match(/^(.*)_(On|Off)$/i);
+  return m ? { name: m[1], on: /^On$/i.test(m[2]) } : null;
+}
+
 function sceneNext(decoded) {
   const s = decoded && decoded[0];
   const n = s && s[6];
@@ -490,10 +528,13 @@ export const unityDecode = {
   extractAudioResource,
   extractAudioClips,
   decodeSceneBin,
+  encodeSceneBin,
   decodeUserBytes,
+  decodeMasterRows,
   decodeSceneCommands,
   sceneToTimeline,
   bgmCue,
+  parseAmbientVfxCue,
   sceneNext,
   sceneMeta,
   extractChoiceGroups,

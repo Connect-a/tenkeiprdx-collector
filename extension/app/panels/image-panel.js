@@ -393,8 +393,8 @@ export function createImagePanel(deps) {
     }
   }
 
-  function onTabSwitched(name) {
-    if (name !== 'image' || !playerState.cur) return;
+  function onTabSwitched(visibleSections) {
+    if (!visibleSections.includes('image') || !playerState.cur) return;
     const key = playerState.contentKey();
     if (playerState.imageAutoKey !== key) {
       playerState.imageAutoKey = key;

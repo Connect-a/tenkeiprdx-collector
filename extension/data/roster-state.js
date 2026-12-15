@@ -5,7 +5,7 @@ const storyFull = (it) => allOpen(it) || distFull(it);
 const availableCount = (it) => (!it ? 0 : Math.max(it.counts.open || 0, it.counts.dist || 0));
 
 const questIdKey = (folderKey) => {
-  const m = /^quest_(\d+)(?:c(\d+))?$/.exec(String(folderKey == null ? '' : folderKey));
+  const m = /^(?:quest|offline)_(\d+)(?:c(\d+))?$/.exec(String(folderKey == null ? '' : folderKey));
   return m ? [Number(m[1]), Number(m[2] || 0)] : [Number.MAX_SAFE_INTEGER, 0];
 };
 const byQuestId = (keyOf) => (a, b) => {

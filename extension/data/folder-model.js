@@ -41,6 +41,23 @@ function buildFolderMeta(x) {
     };
   }
 
+  for (const [folderKey, c] of Object.entries((x.master.offlineIndex && x.master.offlineIndex.cards) || {})) {
+    folderMeta[folderKey] = {
+      apiType: apiTypeForKind('offline'),
+      rosterKind: 'offline',
+      order: c.order,
+      eventId: c.eventId,
+      name: c.name,
+      title: '',
+      chapter: c.chapter,
+      chapterOrder: c.chapterOrder,
+      group: c.group,
+      section: c.section,
+      sectionOrder: c.sectionOrder,
+      episodes: c.episodes.map((e) => ({ ...episodeRef(e), chapter: e.chapter || '', revision: e.revision })),
+    };
+  }
+
   for (const [eid, ev] of Object.entries(x.master.eventIndex)) {
     folderMeta['special_' + eid] = {
       apiType: apiTypeForKind('special'),

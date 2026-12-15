@@ -462,9 +462,7 @@
   background: #fff;
 }
 
-.tphud .noiseLayer,
 .tphud .lineLayer,
-.tphud .eyeLayer,
 .tphud .vfxLayer {
   position: absolute;
   inset: 0;
@@ -474,23 +472,26 @@
 }
 
 .tphud .noiseLayer {
-  opacity: 0;
-  z-index: 7;
-  mix-blend-mode: screen;
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1136px;
+  height: 640px;
+  transform-origin: top left;
+  pointer-events: none;
+  mix-blend-mode: multiply;
 }
 
 .tphud .lineLayer {
   z-index: 7;
-  mix-blend-mode: screen;
-}
-
-.tphud .eyeLayer {
-  opacity: 0;
-  z-index: 8;
 }
 
 .tphud .vfxLayer {
   z-index: 8;
+}
+
+.tphud .eyeCatchLayer {
+  z-index: 10;
 }
 
 .tphud .bandBar {
@@ -498,28 +499,35 @@
   left: 0;
   width: 100%;
   height: 100px;
-  background: #000;
+  background: 0 0 / 100% 100% no-repeat;
   opacity: 0;
   pointer-events: none;
   z-index: 0;
-  transition:
-    transform 0.35s ease-out,
-    opacity 0.35s ease-out;
 }
 
 .tphud .bandTop {
   top: 0;
-  transform: translateY(-100px);
+  transform: translateY(-100%) scaleY(-1);
 }
 
 .tphud .bandBottom {
   bottom: 0;
-  transform: translateY(100px);
+  transform: translateY(100%);
 }
 
 .tphud .bandBar.show {
   opacity: 1;
-  transform: translateY(0);
+  transition:
+    transform 0.5s linear,
+    opacity 0.5s linear;
+}
+
+.tphud .bandTop.show {
+  transform: scaleY(-1);
+}
+
+.tphud .bandBottom.show {
+  transform: none;
 }
 
 .tphud.fxShake {

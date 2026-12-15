@@ -1,4 +1,4 @@
-import { parseRoute, routeHash, routeKey, defaultSection } from './router.js';
+import { parseRoute, routeHash, routeKey, defaultSection, normalizeSection } from './router.js';
 import { redraw } from './ui-bus.js';
 
 let appliedRoute = null;
@@ -7,8 +7,9 @@ let routeBusy = false;
 
 export function navTo(rosterKind, id, opts) {
   const o = opts || {};
-  const wantEp = o.section === 'story' && o.epId;
-  const section = id && o.section && (o.section !== defaultSection(rosterKind) || wantEp) ? o.section : null;
+  const requested = normalizeSection(rosterKind, o.section);
+  const wantEp = requested === 'story' && o.epId;
+  const section = id && requested && (requested !== defaultSection(rosterKind) || wantEp) ? requested : null;
   const next = routeHash(rosterKind, id || null, section, section === 'story' ? o.epId : null);
   if (location.hash === next) {
     route(true);

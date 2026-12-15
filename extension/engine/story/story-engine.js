@@ -31,7 +31,7 @@ const readWaitMs = (text) => {
 };
 const INTRO_WAIT_MS = 2700;
 const POSMAP = { 0: 0, 1: -326, 2: -196, 3: 0, 4: 196, 5: 326 };
-const SPKFLAG = { 1: 1, 2: 2, 3: 4, 4: 8, 5: 16 };
+const SPKFLAG = [0, 1, 2, 4, 8, 16];
 const FACE_ANIM = ['idle_normal', 'idle_joy', 'idle_sad', 'idle_angry', 'idle_surprise', 'idle_unique', 'idle_shy'];
 async function crunchReady(ms) {
   const t0 = Date.now();
@@ -258,17 +258,20 @@ function create(opts) {
         const rec = await ensureSkeleton('c' + c.id, () => castSource.bytesFor(c.id, path));
         if (gen !== ST.gen) return;
         if (!rec) continue;
-        const speaking = fr.speakerPos ? (fr.speakerPos & (SPKFLAG[c.pos] || 0)) !== 0 : true;
+        const speakerFlag = SPKFLAG[c.pos] || 0;
+        const isSpeaking = fr.speakerPos != null && (fr.speakerPos & speakerFlag) === speakerFlag;
         casts.push({
           rec,
           id: c.id,
           appear: c.app,
           act: c.act,
           emo: c.emo,
+          pos: c.pos,
           posMapX: POSMAP[c.pos] != null ? POSMAP[c.pos] : 0,
           flip: !!c.flip,
+          skin: c.skin,
           unityAnim: FACE_ANIM[c.face] || 'idle_normal',
-          speaking,
+          isSpeaking,
           zoom: !!c.zoom,
         });
       }
@@ -382,11 +385,7 @@ function create(opts) {
         }
       }
       audio.stopAllAudio();
-      fx.clearVfx();
-      fx.clearLines();
-      fx.clearEye();
-      fx.setNoise(false);
-      fx.resetFxIdx();
+      fx.reset();
       ST.stage.clear();
       if (o.bgEl) o.bgEl.innerHTML = '';
       ST.curBg = null;
@@ -415,13 +414,7 @@ function create(opts) {
         }
       }
       ST.frames = frames;
-      const vfxCodes = new Set();
-      for (const fr of frames)
-        for (const e of fr.effects || []) {
-          const c = Number(e && e.code);
-          if (c >= 11 && c <= 18) vfxCodes.add(c);
-        }
-      for (const c of vfxCodes) vfxAssets.loadVfxByCode(c).catch((e) => console.warn('[tp] VFXの先読みに失敗', c, e));
+      vfxAssets.preloadForFrames(frames);
       const seekIdx = options && options.seekText ? frameIndexOfText(options.seekText) : -1;
       ST.idx = seekIdx >= 0 ? seekIdx : 0;
       endIntro();
@@ -553,10 +546,7 @@ function create(opts) {
       audio.stopAllAudio();
       audio.stopBgm();
       clearAuto();
-      fx.setNoise(false);
-      fx.clearLines();
-      fx.clearEye();
-      fx.clearVfx();
+      fx.reset();
     },
     get count() {
       return ST.frames.length;
@@ -569,10 +559,6 @@ function create(opts) {
       audio.stopAllAudio();
       audio.stopBgm();
       clearAuto();
-      fx.setNoise(false);
-      fx.clearLines();
-      fx.clearEye();
-      fx.clearVfx();
       fx.dispose();
       if (ST.stage) ST.stage.dispose();
       audio.dispose();

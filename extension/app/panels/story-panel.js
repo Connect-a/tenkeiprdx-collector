@@ -399,8 +399,8 @@ export function createStoryPanel(deps) {
     if (ctr) ctr.style.display = 'none';
     showProg(false);
   }
-  function onTabSwitched(name) {
-    if (name === 'story') {
+  function onTabSwitched(visibleSections) {
+    if (visibleSections.includes('story')) {
       refreshBgm();
       return;
     }
@@ -418,6 +418,7 @@ export function createStoryPanel(deps) {
 
   return {
     playEpisode,
+    selectEpisodeRow,
     cancelAutoNext: () => hud && hud.cancelAsk(),
     go,
     reset,

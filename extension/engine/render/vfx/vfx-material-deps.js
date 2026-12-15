@@ -10,6 +10,7 @@ import * as THREE from '../../../vendor/three.module.js';
 import { noteBuildFailure } from './vfx-failures.js';
 
 const { assetRoot, fetchBytesRaw } = networkClient;
+const VFX_CATALOG = 'vfx_catalog.json';
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 let _catalog = null;
@@ -17,13 +18,13 @@ async function catalog() {
   if (_catalog) return _catalog;
   try {
     const dir = await fileStore.getDir(DIRS.shared, { create: false });
-    const f = dir && (await fileStore.readUnder(dir, SHARED_FILE.vfxCatalog));
+    const f = dir && (await fileStore.readUnder(dir, SHARED_FILE.catalog(VFX_CATALOG)));
     if (f) {
       _catalog = JSON.parse(await f.text());
       return _catalog;
     }
   } catch (e) {}
-  const bytes = await fetchBytesRaw(assetUrlOn(await assetRoot(), 'web', 'vfx_catalog.json'));
+  const bytes = await fetchBytesRaw(assetUrlOn(await assetRoot(), 'web', VFX_CATALOG));
   if (!bytes) throw new Error('vfx_catalog');
   _catalog = JSON.parse(new TextDecoder().decode(bytes));
   return _catalog;

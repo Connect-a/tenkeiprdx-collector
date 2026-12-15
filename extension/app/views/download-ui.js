@@ -9,8 +9,7 @@ import { errText } from '../../core/messages.js';
 import { failureReport, failureText, hasFailures } from '../../core/failure-report.js';
 import { refreshLists, folderHandle } from '../runtime/state-refresh.js';
 import { appendDetailInfo } from './detail-info.js';
-import { redraw } from '../runtime/ui-bus.js';
-import { switchTab } from './shell-ui.js';
+import { reloadCurrentView } from './route-view.js';
 import { closeRoster } from './roster-view.js';
 import { audioScene } from '../runtime/audio-scene.js';
 
@@ -80,11 +79,8 @@ export async function runDownload(folderKey, triggerBtn) {
     };
     await downloadRunner.run([target], { report });
     await refreshLists(['fs', 'owned']);
-    if (folderHandle(String(folderKey))) {
-      await redraw('character', String(folderKey));
-      const activeTab = document.querySelector('.tab.active');
-      if (activeTab && activeTab.dataset.tab) switchTab(activeTab.dataset.tab);
-    } else setProgress('ダウンロードは終わりましたが、保存できたデータがありませんでした。', 1);
+    if (folderHandle(String(folderKey))) await reloadCurrentView(String(folderKey));
+    else setProgress('ダウンロードは終わりましたが、保存できたデータがありませんでした。', 1);
     if (err) {
       setProgress(errText(err), 0);
       toast('ダウンロードを中断しました。' + errText(err), 'err');
@@ -104,6 +100,12 @@ export async function runDownload(folderKey, triggerBtn) {
   }
 }
 
+const DOWNLOAD_NOTE_STORY = '背景・ボイスなど、保存済みの台本から分かるぶんを保存します（**ストーリー本文はサービス終了により取得できません**）。';
+const DOWNLOAD_NOTES = {
+  character: '立ち絵・アイコン・背景CG・3Dモデル・エフェクト・ボイスを保存します（**ストーリー本文はサービス終了により取得できません**）。',
+  offline: 'オフライン版アプリ用のマスターデータに入っている**台本**を保存し、背景・ボイス・立ち絵などを取得します。',
+};
+
 export async function showDownloadPrompt(item) {
   playerState.setNav(item.folderKey);
   closeRoster();
@@ -119,9 +121,7 @@ export async function showDownloadPrompt(item) {
   const isChar = item.rosterKind === 'character';
   const owned = item.owned;
   const level = item.level;
-  const note = isChar
-    ? '立ち絵・アイコン・背景CG・3Dモデル・エフェクト・ボイスを保存します（**ストーリー本文はサービス終了により取得できません**）。'
-    : '背景・ボイスなど、保存済みの台本から分かるぶんを保存します（**ストーリー本文はサービス終了により取得できません**）。';
+  const note = DOWNLOAD_NOTES[item.rosterKind] || DOWNLOAD_NOTE_STORY;
   const badge = isChar && owned ? `<span class="ownbadge">所持 Lv${level}</span>` : isChar ? '<span class="ownbadge dist">未所持</span>' : '';
   const btnLabel = 'ダウンロード（立ち絵・ボイス・3Dなど）';
   getById('charHead').innerHTML = html`<h2>${raw(chip(item.rosterKind))} ${item.displayName || item.folderKey} <span class="hint">#${item.folderKey}</span> ${raw(badge)}</h2>

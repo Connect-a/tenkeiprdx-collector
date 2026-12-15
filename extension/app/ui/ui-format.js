@@ -1,7 +1,9 @@
-export const TYPE_LABEL = { character: 'キャラ', main: 'メイン', event: 'イベント', special: '特別', home: 'ホーム', other: 'その他3D', item: 'アイテム', monster: 'モンスター', other2d: 'その他2D' };
+export const TYPE_LABEL = { character: 'キャラ', main: 'メイン', event: 'イベント', special: '特別', offline: 'オフライン版', home: 'ホーム', other: 'その他3D', item: 'アイテム', monster: 'モンスター', other2d: 'その他2D' };
 
 import { settings } from '../../core/settings.js';
 import { applyUserName } from '../../core/username.js';
+
+export const REVISION_LABEL = { new: '新規', changed: '変更' };
 
 export const chip = (rosterKind) => (TYPE_LABEL[rosterKind] ? `<span class="chip ${rosterKind}">${TYPE_LABEL[rosterKind]}</span>` : '');
 export const nameFix = (s) => applyUserName(s || '', settings.get('playerName'));

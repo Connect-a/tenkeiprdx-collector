@@ -88,90 +88,131 @@ function clipLayout(clip) {
     items.push({ b, lane, n, keyed: lane < S + D });
     lane += n;
   }
-  return { items, keysAt, constAt, dur: (clip.m_MuscleClip && clip.m_MuscleClip.m_StopTime) || 0 };
+  return { items, keysAt, constAt, dur: (clip.m_MuscleClip && clip.m_MuscleClip.m_StopTime) || 0, loop: !!(clip.m_MuscleClip && clip.m_MuscleClip.m_LoopTime) };
 }
 
-function defaultStateClipRef(smd, refs) {
-  const states = (smd && smd.m_StateConstantArray) || [];
-  if (!states.length || !refs.length) return null;
-  const sw = states[Math.min(smd.m_DefaultState || 0, states.length - 1)];
-  const stc = sw.data || sw;
-  const btWrap = (stc.m_BlendTreeConstantArray || [])[0];
+function getStateClipRef(stateWrap, refs) {
+  const stc = stateWrap && (stateWrap.data || stateWrap);
+  const btWrap = stc && (stc.m_BlendTreeConstantArray || [])[0];
   const bt = btWrap && (btWrap.data || btWrap);
   const nodeWrap = bt && (bt.m_NodeArray || [])[0];
   if (!nodeWrap) return null;
   return refs[nodeWrap.data ? nodeWrap.data.m_ClipID : nodeWrap.m_ClipID] || null;
 }
 
+function defaultStateClipRef(smd, refs) {
+  const states = (smd && smd.m_StateConstantArray) || [];
+  if (!states.length || !refs.length) return null;
+  return getStateClipRef(states[Math.min(smd.m_DefaultState || 0, states.length - 1)], refs);
+}
+
+function getFirstStateMachine(ctrlObj) {
+  const ctrl = ctrlObj && ctrlObj.m_Controller;
+  const smWrap = ctrl && ctrl.m_StateMachineArray && ctrl.m_StateMachineArray[0];
+  return smWrap && (smWrap.data || smWrap);
+}
+
+function readClipActivity(ctx, h, clipPathID) {
+  const { meta, read } = ctx;
+  const { hashToPath } = h;
+  let clip = null;
+  for (const o of meta.objects)
+    if (o.classID === 74 && String(o.pathID) === clipPathID) {
+      clip = read(o);
+      break;
+    }
+  const lay = clipLayout(clip);
+  if (!lay) return null;
+  const active = new Map();
+  const emission = new Map();
+  const activeKeys = new Map();
+  const volumeKeys = new Map();
+  for (const { b, lane } of lay.items) {
+    const sr = lay.keysAt(lane);
+    const keys = sr && sr.length ? sr : null;
+    const v = keys ? keys[keys.length - 1][1] : lay.constAt(lane);
+    const path = hashToPath.get(Number(b.path)) || hashToPath.get(b.path >>> 0);
+    if (!path || v == null) continue;
+    if (b.attribute === ATTR_ISACTIVE) {
+      let peak = v;
+      if (keys) for (const kv of keys) peak = Math.max(peak, kv[1]);
+      active.set(path, peak >= 0.5);
+      if (keys && keys.length > 1) activeKeys.set(path, keys);
+    } else if (b.attribute === ATTR_EMISSION) {
+      let peak = v;
+      if (keys) for (const kv of keys) peak = Math.max(peak, kv[1]);
+      emission.set(path, peak);
+    } else if ((b.typeID | 0) === 114 && (b.customType | 0) === 24 && (Number(b.attribute) >>> 0) === ATTR_M_ENABLED) {
+      if (keys && keys.length) volumeKeys.set(path, keys);
+    }
+  }
+  return { active, emission, activeKeys, volumeKeys, stop: lay.dur, loop: lay.loop };
+}
+
+function buildGate(dps) {
+  return {
+    inactive: [...dps.active].filter(([, a]) => !a).map(([p]) => p),
+    emission: [...dps.emission.entries()],
+    defaultActive: [...dps.active].filter(([, a]) => a).map(([p]) => p),
+    timeline: [...dps.activeKeys.entries()].map(([path, keys]) => ({ path, keys })),
+    volumeTimeline: [...dps.volumeKeys.entries()].map(([path, keys]) => ({ path, keys })),
+    duration: dps.stop || 0,
+  };
+}
+
 export function readAnimatorGate(ctx, h) {
   const { meta, read, noteFail } = ctx;
-  const { hashToPath } = h;
-  const decodeClip = (clipPathID) => {
-    let clip = null;
-    for (const o of meta.objects)
-      if (o.classID === 74 && String(o.pathID) === clipPathID) {
-        clip = read(o);
-        break;
-      }
-    const lay = clipLayout(clip);
-    if (!lay) return null;
-    const stop = lay.dur;
-    const active = new Map();
-    const emission = new Map();
-    const activeKeys = new Map();
-    const volumeKeys = new Map();
-    for (const { b, lane } of lay.items) {
-      const sr = lay.keysAt(lane);
-      const keys = sr && sr.length ? sr : null;
-      const v = keys ? keys[keys.length - 1][1] : lay.constAt(lane);
-      const path = hashToPath.get(Number(b.path)) || hashToPath.get(b.path >>> 0);
-      if (!path || v == null) continue;
-      if (b.attribute === ATTR_ISACTIVE) {
-        let peak = v;
-        if (keys) for (const kv of keys) peak = Math.max(peak, kv[1]);
-        active.set(path, peak >= 0.5);
-        if (keys && keys.length > 1) activeKeys.set(path, keys);
-      } else if (b.attribute === ATTR_EMISSION) {
-        let peak = v;
-        if (keys) for (const kv of keys) peak = Math.max(peak, kv[1]);
-        emission.set(path, peak);
-      } else if ((b.typeID | 0) === 114 && (b.customType | 0) === 24 && (Number(b.attribute) >>> 0) === ATTR_M_ENABLED) {
-        if (keys && keys.length) volumeKeys.set(path, keys);
-      }
-    }
-    return { active, emission, activeKeys, volumeKeys, stop };
-  };
-  const parseAnimatorGate = () => {
-    const ctrls = [];
-    for (const o of meta.objects) if (o.classID === 91) ctrls.push(o);
-    for (const o of ctrls) {
-      const g = buildAnimatorGate(read(o));
-      if (g) return g;
-    }
-    return null;
-  };
   const buildAnimatorGate = (ctrlObj) => {
     try {
-      const ctrl = ctrlObj && ctrlObj.m_Controller;
-      const smWrap = ctrl && ctrl.m_StateMachineArray && ctrl.m_StateMachineArray[0];
-      const smd = smWrap && (smWrap.data || smWrap);
-      const clipRef = defaultStateClipRef(smd, ctrlObj.m_AnimationClips || []);
-      const defaultClipPid = clipRef ? String(clipRef.m_PathID) : null;
-      const dps = defaultClipPid ? decodeClip(defaultClipPid) : null;
+      const clipRef = defaultStateClipRef(getFirstStateMachine(ctrlObj), (ctrlObj && ctrlObj.m_AnimationClips) || []);
+      const dps = clipRef ? readClipActivity(ctx, h, String(clipRef.m_PathID)) : null;
       if (!dps) return null;
-      const inactive = [...dps.active].filter(([, a]) => !a).map(([p]) => p);
-      const emission = dps.emission;
-      const defaultActive = [...dps.active].filter(([, a]) => a).map(([p]) => p);
-      const timeline = [...dps.activeKeys.entries()].map(([path, keys]) => ({ path, keys }));
-      const volumeTimeline = [...(dps.volumeKeys || new Map()).entries()].map(([path, keys]) => ({ path, keys }));
-      if (!inactive.length && !emission.size && !defaultActive.length && !timeline.length && !volumeTimeline.length) return null;
-      return { inactive, emission: [...emission.entries()], defaultActive, timeline, volumeTimeline, duration: dps.stop || 0 };
+      const g = buildGate(dps);
+      if (!g.inactive.length && !g.emission.length && !g.defaultActive.length && !g.timeline.length && !g.volumeTimeline.length) return null;
+      return g;
     } catch (e) {
       noteFail('animatorGate', e);
       return null;
     }
   };
-  return parseAnimatorGate();
+  for (const o of meta.objects) {
+    if (o.classID !== 91) continue;
+    const g = buildAnimatorGate(read(o));
+    if (g) return g;
+  }
+  return null;
+}
+
+export function readAnimatorStates(ctx, h) {
+  const { meta, read, noteFail } = ctx;
+  for (const o of meta.objects) {
+    if (o.classID !== 91) continue;
+    try {
+      const c = read(o);
+      const smd = getFirstStateMachine(c);
+      const list = (smd && smd.m_StateConstantArray) || [];
+      const refs = (c && c.m_AnimationClips) || [];
+      if (!list.length || !refs.length) continue;
+      const names = new Map((c.m_TOS || []).map((kv) => [Number(kv[0]) >>> 0, kv[1]]));
+      const states = list.map((sw) => {
+        const st = sw.data || sw;
+        const ref = getStateClipRef(sw, refs);
+        const clipPid = ref ? String(ref.m_PathID) : null;
+        const dps = clipPid ? readClipActivity(ctx, h, clipPid) : null;
+        return {
+          name: names.get(Number(st.m_NameID) >>> 0) || null,
+          clipPid,
+          loop: !!(dps && dps.loop),
+          duration: (dps && dps.stop) || 0,
+          gate: dps ? buildGate(dps) : null,
+        };
+      });
+      return { defaultIndex: Math.min(smd.m_DefaultState || 0, states.length - 1), states, referencedClips: new Set(refs.map((r) => String(r.m_PathID))) };
+    } catch (e) {
+      noteFail('animatorStates', e);
+    }
+  }
+  return null;
 }
 
 export function readClipRoles(ctx) {
