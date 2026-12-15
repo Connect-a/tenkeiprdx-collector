@@ -6,6 +6,17 @@ function resolveVariationMaterial(matVar, modelId, variation, materials) {
   return mapped.find((r) => materials.includes(r)) || mapped[0];
 }
 
+function resolveBattleWeaponMaterials(indexes, weaponId) {
+  const id = String(weaponId);
+  const materials = ((indexes.assets.assetIndex || {})[id] || {}).materials || [];
+  const out = [];
+  for (const variation of (indexes.master.battleWeaponVariations || {})[id] || []) {
+    const rel = resolveVariationMaterial(indexes.meta.matVariation, id, variation, materials);
+    if (rel && !out.some((v) => v.rel === rel)) out.push({ variation, rel });
+  }
+  return out;
+}
+
 function variationsOf(matVar, modelId, materials) {
   const prefix = String(modelId) + '_';
   const out = [];
@@ -78,4 +89,4 @@ function bgmParts(sceneAssets, name) {
   return plain ? { loop: plain, intro: null, plain, split: false } : null;
 }
 
-export const assetRefs = { imagesForCard, visualAssetsForCard, bgmParts, resolveVariationMaterial, variationsOf };
+export const assetRefs = { imagesForCard, visualAssetsForCard, bgmParts, resolveVariationMaterial, resolveBattleWeaponMaterials, variationsOf };

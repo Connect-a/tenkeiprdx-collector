@@ -2,6 +2,9 @@ import { noteFailure } from '../core/failures.js';
 import { unitySf } from './unity-sf.js';
 import { openCab } from './bundle-cab.js';
 import { decodeTexture, decodeCubemap } from './texture.js';
+
+const TOON_SHADER_NAME = 'PPShaders/ToonShader';
+
 export function readMaterialObj(sf, LE, o) {
   const mat = unitySf.readObject(sf, LE, o);
   const props = mat.m_SavedProperties || {};
@@ -231,6 +234,10 @@ export function parseMaterialBundle(bytes, opt) {
         m.blend = resolveBlend(m, shaderInfoByPid);
         const si = m.shaderPathID ? shaderInfoByPid[m.shaderPathID] : null;
         m.shaderName = si && si.name ? si.name : null;
+        m.shaderCull = si && typeof si.cull === 'number' ? si.cull : null;
+        m.shaderZWrite = si && typeof si.zWrite === 'number' ? si.zWrite : null;
+        m.shaderQueue = si && typeof si.queue === 'number' ? si.queue : null;
+        if (m.shaderName !== TOON_SHADER_NAME) m.toon = null;
         m.untextured = untexturedFill(m, si && si.props);
         materials.push(m);
       } catch (e) {

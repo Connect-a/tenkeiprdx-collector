@@ -188,7 +188,7 @@ export function parseModelBundle(bytes) {
     const mp = mr.go ? meshFilterByGO[mr.go] : null;
     if (!mp) continue;
     if (renderers.some((r) => String(r.meshPathID) === mp)) continue;
-    renderers.push({ smrPathID: mr.pathID, meshPathID: mp, materialPathIDs: mr.materialPathIDs, bones: [], rootBonePathID: null });
+    renderers.push({ smrPathID: mr.pathID, meshPathID: mp, materialPathIDs: mr.materialPathIDs, bones: [], rootBonePathID: null, goPathID: mr.go });
   }
   if (avatarByPid.size > 1) {
     const picked = avatarOfSkin(transforms, renderers, animators, avatarByPid);

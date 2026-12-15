@@ -9,7 +9,7 @@ import { charAssets } from '../../data/char-assets.js';
 import { errText } from '../../core/messages.js';
 import { hideRosterControls, splitLayout, clearView, entryCard, viewHeader, acquireBar, mountSpinePlayer, noteRow, decodeFailNote } from '../ui/panel-shell.js';
 import { el } from '../../core/dom.js';
-import { rosterQuery, setRosterQuery } from '../runtime/roster-prefs.js';
+import { rosterQuery } from '../runtime/roster-prefs.js';
 import { kanaKey } from '../ui/ui-format.js';
 
 const ICON_ORDER = ['monstericon', 'battleicon', 'chibiicon', 'awakenicon'];
@@ -25,7 +25,6 @@ export function createMonsterPanel(deps) {
   let _cards = new Map();
   let _cardsHost = null;
   let _ready = 0;
-  let _searchBound = false;
 
   function disposeAll() {
     for (const p of _spine) {
@@ -138,6 +137,7 @@ export function createMonsterPanel(deps) {
       if (!model) return noteRow(canvasHost, '3Dモデルが未取得か、読み込めませんでした。');
       const opts = charAssets.build3dOptions({ weapons, mouthAtlas }, e, { height: 380, hidePartsUI: true });
       opts.onContextLost = () => (_glRebuildOk() ? (paint(variant), true) : false);
+      opts.canFitOversize = true;
       const r = (await loadModel3d()).render(canvasHost, model, matBundle, opts);
       _model3d = r && r.dispose ? r : null;
       if (r && r.ok === false) noteRow(canvasHost, '3Dを表示できませんでした（' + (r.reason || '不明') + '）。');
@@ -239,15 +239,8 @@ export function createMonsterPanel(deps) {
     if (count) count.textContent = `${_ready} / ${(_list || []).length}`;
   }
 
-  function bindSearch() {
-    if (_searchBound) return;
-    const input = getById('rosterSearch');
-    if (!input) return;
-    _searchBound = true;
-    input.addEventListener('input', () => {
-      setRosterQuery(input.value);
-      if (_cardsHost && _cardsHost.isConnected) paintCards();
-    });
+  function applySearch() {
+    if (_cardsHost && _cardsHost.isConnected) paintCards();
   }
 
   async function render() {
@@ -275,7 +268,6 @@ export function createMonsterPanel(deps) {
     const { listCol } = splitLayout(grid, 'monsterView', 'カードを選ぶとここに表示');
     _cardsHost = el('div', 'rostercards');
     listCol.appendChild(_cardsHost);
-    bindSearch();
     paintCards();
   }
 
@@ -285,5 +277,5 @@ export function createMonsterPanel(deps) {
     clearView('monsterView', 'カードを選ぶとここに表示');
   }
 
-  return { render, reset, openTarget };
+  return { render, reset, openTarget, applySearch };
 }

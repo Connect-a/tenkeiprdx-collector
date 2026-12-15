@@ -52,6 +52,41 @@ const attachmentEmission = (cfg) => {
   return rgb.map((c) => c * k);
 };
 
+function getIsAttachment(fbx, r, meshName) {
+  if (!Array.isArray(fbx.attachmentSmrPathIDs)) return /attachment/.test(meshName);
+  return !!r.smrPathID && fbx.attachmentSmrPathIDs.includes(String(r.smrPathID));
+}
+
+const LAST_OPAQUE_QUEUE = 2500;
+const getRenderQueue = (m) => {
+  if (m.renderQueue >= 0) return m.renderQueue;
+  return m.shaderQueue;
+};
+
+function getRendererFromRoot(T, transforms, goPathID) {
+  if (!transforms || !goPathID) return null;
+  const byPath = new Map(transforms.map((t) => [String(t.pathID), t]));
+  let cur = transforms.find((t) => String(t.gameObjectPathID) === String(goPathID));
+  if (!cur) return null;
+  const chain = new T.Matrix4();
+  const local = new T.Matrix4();
+  while (cur && byPath.has(String(cur.fatherPathID))) {
+    const p = cur.pos || [0, 0, 0];
+    const q = cur.rot || [0, 0, 0, 1];
+    const s = cur.scale || [1, 1, 1];
+    local.compose(new T.Vector3(p[0], p[1], p[2]), new T.Quaternion(q[0], q[1], q[2], q[3]), new T.Vector3(s[0], s[1], s[2]));
+    chain.premultiply(local);
+    cur = byPath.get(String(cur.fatherPathID));
+  }
+  return chain;
+}
+
+function getRendererObjectFromRoot(T, transforms, goPathID) {
+  const chain = getRendererFromRoot(T, transforms, goPathID);
+  if (!chain) return null;
+  return new T.Matrix3().setFromMatrix4(chain).invert();
+}
+
 let _bgCssUrl = null;
 const applyBgCss = (wrap) => {
   if (wrap && _bgCssUrl) {
@@ -191,15 +226,20 @@ function createMaterialFactory(T, deps) {
     };
   };
 
+  const sideByShaderCull = { 0: T.DoubleSide, 1: T.FrontSide, 2: T.BackSide };
+  const blendingInOpaqueQueue = {
+    alpha: { blending: T.CustomBlending, blendSrc: T.SrcAlphaFactor, blendDst: T.OneMinusSrcAlphaFactor, blendSrcAlpha: T.OneFactor, blendDstAlpha: T.OneMinusSrcAlphaFactor },
+  };
   const texCache = new Map();
-  const getMat = (modelMat, tmap, emOverride) => {
-    tmap = tmap || texMap;
+  const depthMaterials = [];
+  const getMat = (modelMat, { tmap = texMap, emOverride = null, objectFromRoot = null } = {}) => {
     const name = modelMat ? modelMat.name : null;
-    const key = bid(tmap) + '|' + ((modelMat && modelMat.pathID) || name || '__fallback') + (emOverride ? '|em' + emOverride.join(',') : '');
-    if (texCache.has(key)) return texCache.get(key);
-    const ownTex = name ? tmap.byName.get(name) : null;
     const bundleMat = name ? tmap.matByName.get(name) : null;
     const gameShader = bundleMat ? modelShaderFor(bundleMat.shaderName) : null;
+    const objectKey = gameShader && objectFromRoot ? '|o' + objectFromRoot.elements.map((v) => v.toFixed(6)).join(',') : '';
+    const key = bid(tmap) + '|' + ((modelMat && modelMat.pathID) || name || '__fallback') + (emOverride ? '|em' + emOverride.join(',') : '') + objectKey;
+    if (texCache.has(key)) return texCache.get(key);
+    const ownTex = name ? tmap.byName.get(name) : null;
     const isMouth = !gameShader && /mouth|month/i.test(name || '') && !ownTex;
     const params = { side: T.BackSide };
     let opaque = false;
@@ -207,7 +247,13 @@ function createMaterialFactory(T, deps) {
       params.map = mouthAtlasTex;
       params.alphaTest = 0.5;
     } else if (gameShader) {
-      params.transparent = bundleMat.blend !== 'opaque';
+      const renderQueue = getRenderQueue(bundleMat);
+      const isOpaqueQueue = renderQueue != null && renderQueue <= LAST_OPAQUE_QUEUE;
+      const opaqueQueueBlending = (isOpaqueQueue && blendingInOpaqueQueue[bundleMat.blend]) || null;
+      params.transparent = bundleMat.blend !== 'opaque' && !opaqueQueueBlending;
+      if (opaqueQueueBlending) Object.assign(params, opaqueQueueBlending);
+      if (sideByShaderCull[bundleMat.shaderCull] != null) params.side = sideByShaderCull[bundleMat.shaderCull];
+      if (bundleMat.shaderZWrite != null) params.depthWrite = bundleMat.shaderZWrite !== 0;
     } else if (ownTex) {
       params.map = makeDataTexture(ownTex);
       opaque = true;
@@ -217,9 +263,10 @@ function createMaterialFactory(T, deps) {
       params.color = rgba ? rawColor(T, rgba) : rawColor(T, [0.8, 0.8, 0.8]);
     }
     const mat = new T.MeshBasicMaterial(params);
-    if (gameShader) applyModelShader(T, mat, gameShader, bundleMat);
+    if (gameShader) applyModelShader(T, mat, { spec: gameShader, material: bundleMat, objectFromRoot });
+    if (mat.userData.tpSetDepth) depthMaterials.push(mat);
     const tn = tmap.toonByName.get(name);
-    const toon = !isMouth && !gameShader && tn && (tn.colorTexPathID || tn.shadowTexPathID || tn.shadowBorderThreshold != null);
+    const toon = !isMouth && !!tn;
     if (toon) applyToonShadow(mat, name, tmap, emOverride);
     finishMaterial(mat, gameShader ? 'tp-shader-' + bundleMat.shaderName : toon ? 'tp-toonshadow' : 'tp-gamma', opaque);
     texCache.set(key, mat);
@@ -227,7 +274,12 @@ function createMaterialFactory(T, deps) {
   };
   return {
     getMat,
+    depthMaterials,
+    setDepthTexture(tex) {
+      for (const m of depthMaterials) m.userData.tpSetDepth(tex);
+    },
     dispose() {
+      depthMaterials.length = 0;
       texCache.forEach((m) => {
         if (m.map) m.map.dispose();
         m.dispose();
@@ -869,6 +921,9 @@ function buildCharacterMeshes(T, st, deps) {
 
     const useSkin = skinnable && unityMesh.skinIndex && unityMesh.boneNameHashes && unityMesh.bindposes;
     if (useSkin) addSkin(geo, unityMesh);
+    const meshBones = useSkin ? unityMesh.boneNameHashes.map((h) => skelBones[model.avatar.hashToIndex.get(h >>> 0)]).filter(Boolean) : [];
+    const isSkinned = !!useSkin && meshBones.length === unityMesh.boneNameHashes.length;
+    const objectFromRoot = isSkinned ? getRendererObjectFromRoot(T, model.transforms, r.goPathID) : null;
 
     const subs = unityMesh.submeshes && unityMesh.submeshes.length ? unityMesh.submeshes : [{ indexStart: 0, indexCount: unityMesh.indices.length }];
     const mats = [];
@@ -877,7 +932,7 @@ function buildCharacterMeshes(T, st, deps) {
       geo.addGroup(sm.indexStart, sm.indexCount, i);
       const pid = r.materialPathIDs[i] || r.materialPathIDs[0];
       const modelMat = pid ? modelMatByPath.get(pid) : null;
-      const mat = getMat(modelMat, null, i === 0 ? emOv : null);
+      const mat = getMat(modelMat, { emOverride: i === 0 ? emOv : null, objectFromRoot });
       if (mat.map) stats.textured++;
       mats.push(mat);
       stats.submeshes++;
@@ -886,21 +941,20 @@ function buildCharacterMeshes(T, st, deps) {
 
     let obj,
       objSkeleton = null;
-    if (useSkin) {
-      const meshBones = unityMesh.boneNameHashes.map((h) => skelBones[model.avatar.hashToIndex.get(h >>> 0)]).filter(Boolean);
-      if (meshBones.length === unityMesh.boneNameHashes.length) {
-        const boneInverses = unityMesh.bindposes.map(mat4FromBindpose);
-        objSkeleton = new T.Skeleton(meshBones, boneInverses);
-        obj = new T.SkinnedMesh(geo, material);
-        obj.frustumCulled = false;
-        root.add(obj);
-        obj.bind(objSkeleton, new T.Matrix4());
-        stats.skinned++;
-      }
-    }
-    if (!obj) {
+    if (isSkinned) {
+      objSkeleton = new T.Skeleton(meshBones, unityMesh.bindposes.map(mat4FromBindpose));
+      obj = new T.SkinnedMesh(geo, material);
+      obj.frustumCulled = false;
+      root.add(obj);
+      obj.bind(objSkeleton, new T.Matrix4());
+      stats.skinned++;
+    } else {
       obj = new T.Mesh(geo, material);
       obj.frustumCulled = false;
+      if (!unityMesh.skinIndex) {
+        const fromRoot = getRendererFromRoot(T, model.transforms, r.goPathID);
+        if (fromRoot) fromRoot.decompose(obj.position, obj.quaternion, obj.scale);
+      }
       root.add(obj);
     }
     obj.name = unityMesh.name || '';
@@ -908,8 +962,7 @@ function buildCharacterMeshes(T, st, deps) {
     if (r.smrPathID) objBySmr.set(String(r.smrPathID), obj);
     if (morphFeature && obj.morphTargetInfluences) morphObjs.push({ obj, feature: morphFeature });
     const nm = (unityMesh.name || '').toLowerCase();
-    const attList = fbx.attachmentSmrPathIDs || [];
-    const isAttach = (r.smrPathID && attList.indexOf(String(r.smrPathID)) >= 0) || (!attList.length && /attachment/.test(nm));
+    const isAttach = getIsAttachment(fbx, r, nm);
     const cat = isAttach ? 'prop' : 'base';
     (meshGroups[cat] || (meshGroups[cat] = [])).push(obj);
     if (cat === 'prop') {
@@ -928,7 +981,7 @@ function buildCharacterMeshes(T, st, deps) {
           col = tn.outlineColor;
         }
       }
-      const ol = makeOutline(unityMesh, !!objSkeleton, objSkeleton, th, col);
+      const ol = makeOutline(unityMesh, !!objSkeleton, objSkeleton, th, col, objSkeleton ? null : obj);
       if (ol) {
         ol.visible = obj.visible;
         obj.__outline = ol;
@@ -999,7 +1052,7 @@ function buildCharacterMeshes(T, st, deps) {
         if (unityMesh.uv) geo.setAttribute('uv', new T.BufferAttribute(unityMesh.uv, 2));
         geo.setIndex(new T.BufferAttribute(unityMesh.indices, 1));
         if (!unityMesh.normals) geo.computeVertexNormals();
-        const wmat = getMat(wMat0, wTex);
+        const wmat = getMat(wMat0, { tmap: wTex });
         let wobj = null,
           wOutlineSkel = null;
         if (wCanSkin && unityMesh.skinIndex && unityMesh.boneNameHashes && unityMesh.bindposes) {
@@ -1029,7 +1082,13 @@ function buildCharacterMeshes(T, st, deps) {
         if (!wobj) {
           wobj = new T.Mesh(geo, wmat);
           wobj.frustumCulled = false;
-          if (s !== 1) wobj.scale.setScalar(s);
+          const wr = (w.model.renderers || []).find((x) => String(x.meshPathID) === String(unityMesh.pathID));
+          const fromRoot = wr ? getRendererFromRoot(T, w.model.transforms, wr.goPathID) : null;
+          if (fromRoot) fromRoot.decompose(wobj.position, wobj.quaternion, wobj.scale);
+          if (s !== 1) {
+            wobj.position.multiplyScalar(s);
+            wobj.scale.multiplyScalar(s);
+          }
           wparent.add(wobj);
         }
         const wol = makeOutline(unityMesh, !!wOutlineSkel, wOutlineSkel, wToon ? wToon.outlineThickness : null, wToon && wToon.outlineColor, wOutlineSkel ? wrig : wobj);
@@ -1072,13 +1131,16 @@ function buildCharacterMeshes(T, st, deps) {
   return { root, skelBones, radius, center, box, meshGroups, mouthGeoms, morphObjs, objBySmr, attachBase, weaponObjs, weaponRigs, stats, added, partTargets };
 }
 
+const hasDepthWritingMaterial = (obj) => (Array.isArray(obj.material) ? obj.material : [obj.material]).some((m) => m && m.depthWrite);
+
 function shownBox(T, root, objs) {
   root.updateMatrixWorld(true);
   const toRoot = new T.Matrix4().copy(root.matrixWorld).invert();
   const m = new T.Matrix4();
   const box = new T.Box3();
-  for (const obj of objs) {
-    if (!obj.visible) continue;
+  const shown = objs.filter((obj) => obj.visible);
+  const solid = shown.filter(hasDepthWritingMaterial);
+  for (const obj of solid.length ? solid : shown) {
     if (obj.isSkinnedMesh) obj.computeBoundingBox();
     else if (!obj.geometry.boundingBox) obj.geometry.computeBoundingBox();
     const b = obj.isSkinnedMesh ? obj.boundingBox : obj.geometry.boundingBox;
@@ -1176,7 +1238,7 @@ function render(hostEl, model, materialBundle, opt) {
   const { root, skelBones, radius, meshGroups, mouthGeoms, morphObjs, objBySmr, attachBase, weaponObjs, weaponRigs, stats } = built;
   if (postPass && postPass.setFloorY) postPass.setFloorY(0);
 
-  createModelCamera(THREE_NS, camera, renderer.domElement, { root, radius });
+  createModelCamera(THREE_NS, camera, renderer.domElement, { root, radius, box: built.box, canFitOversize: !!options.canFitOversize });
 
   const fps = 60;
   const clips = skinnable && model.clips && model.clips.length ? model.clips : [];
@@ -1309,6 +1371,19 @@ function render(hostEl, model, materialBundle, opt) {
       if (!handled) glOverlay.textContent = '描画を復帰できませんでした。ページを再読み込みしてください。';
     },
   });
+  const renderPostPass = () => {
+    const hasAuraDepth = !!(auraFx && auraFx.setDepthTexture);
+    const depthMaterials = matFactory.depthMaterials;
+    if (!hasAuraDepth && !depthMaterials.length) {
+      postPass.render(scene, camera);
+      return;
+    }
+    const depthHidden = hasAuraDepth ? [auraFx.group, ...depthMaterials] : depthMaterials;
+    postPass.render(scene, camera, depthHidden, (tex) => {
+      if (hasAuraDepth) auraFx.setDepthTexture(tex);
+      matFactory.setDepthTexture(tex);
+    });
+  };
   const loop = () => {
     if (!alive) return;
     if (!canvasWrap.isConnected) {
@@ -1330,8 +1405,7 @@ function render(hostEl, model, materialBundle, opt) {
       }
       if (auraFx) auraFx.update(dt);
       if (!glLost) {
-        const needDepth = auraFx && auraFx.setDepthTexture;
-        if (postPass) postPass.render(scene, camera, needDepth ? auraFx.group : null, needDepth ? (tex) => auraFx.setDepthTexture(tex) : null);
+        if (postPass) renderPostPass();
         else renderer.render(scene, camera);
       }
     }

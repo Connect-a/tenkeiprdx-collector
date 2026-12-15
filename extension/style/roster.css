@@ -20,8 +20,37 @@
   margin-left: auto;
 }
 
+.searchbox {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.searchclear {
+  position: absolute;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: #363248;
+  color: #e8e6f0;
+  font-size: 13px;
+  line-height: 20px;
+  cursor: pointer;
+}
+
+.searchclear:hover {
+  background: #4a4270;
+}
+
+#rosterSearch:placeholder-shown + .searchclear {
+  display: none;
+}
+
 #rosterSearch {
-  padding: 8px 10px;
+  padding: 8px 30px 8px 10px;
   border-radius: 8px;
   border: 1px solid #363248;
   background: #201e2a;

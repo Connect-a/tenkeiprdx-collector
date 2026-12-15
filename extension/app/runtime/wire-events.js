@@ -79,7 +79,15 @@ function bindRosterFilters() {
     setRosterQuery(getById('rosterSearch').value);
     clearTimeout(rosterSearchSaveTimer);
     rosterSearchSaveTimer = setTimeout(() => settings.set('rosterSearch', playerState.rosterSearch), 400);
-    renderRoster();
+    const panel = getPanel(playerState.rosterKind);
+    if (panel && panel.applySearch) panel.applySearch();
+    else renderRoster();
+  });
+  onClick('rosterSearchClear', () => {
+    const input = getById('rosterSearch');
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
   });
   on('lineSearch', 'input', () => {
     clearTimeout(lineSearchTimer);

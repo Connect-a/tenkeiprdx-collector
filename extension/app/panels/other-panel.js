@@ -220,6 +220,7 @@ export function createOtherPanel(deps) {
         _model3d = disposeModel3d(_model3d);
         const opts = charAssets.build3dOptions({ mouthAtlas, weapons }, e, { height: 440 });
         opts.onContextLost = () => (_glRebuildOk() ? (paint(), true) : false);
+        opts.canFitOversize = true;
         const r = renderer.render(canvasHost, model, matBundle, opts);
         _model3d = r && r.dispose ? r : null;
         if (r && r.ok === false) {

@@ -2,12 +2,28 @@ const PITCH_LIMIT = Math.PI / 2;
 const SHOWCASE_DIST = 5;
 const SHOWCASE_PIVOT_Y = 1;
 
+function getContainingView(T, camera, box) {
+  const sphere = box.getBoundingSphere(new T.Sphere());
+  const halfV = T.MathUtils.degToRad(camera.fov) / 2;
+  const halfH = Math.atan(Math.tan(halfV) * camera.aspect);
+  return { center: sphere.center, dist: sphere.radius / Math.sin(Math.min(halfV, halfH)) };
+}
+
+function getInitialView(T, camera, deps) {
+  const showcase = { center: new T.Vector3(0, SHOWCASE_PIVOT_Y, 0), dist: SHOWCASE_DIST };
+  if (!deps.canFitOversize || !deps.box || deps.box.isEmpty()) return showcase;
+  const contain = getContainingView(T, camera, deps.box);
+  if (contain.dist <= SHOWCASE_DIST) return showcase;
+  return contain;
+}
+
 export function createModelCamera(T, camera, canvasEl, deps) {
   const { root, radius } = deps;
-  const center = new T.Vector3(0, SHOWCASE_PIVOT_Y, 0);
-  const minDist = Math.min(radius * 0.12, SHOWCASE_DIST);
-  const maxDist = Math.max(radius * 8, SHOWCASE_DIST);
-  const state = { yaw: 0, pitch: 0, dist: SHOWCASE_DIST, target: center.clone() };
+  const initial = getInitialView(T, camera, deps);
+  const center = initial.center;
+  const minDist = Math.min(radius * 0.12, initial.dist);
+  const maxDist = Math.max(radius * 8, initial.dist);
+  const state = { yaw: 0, pitch: 0, dist: initial.dist, target: center.clone() };
   camera.near = Math.max(0.01, radius / 1000);
   camera.far = Math.max(100, radius * 12);
   camera.updateProjectionMatrix();

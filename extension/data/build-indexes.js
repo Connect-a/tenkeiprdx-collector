@@ -223,6 +223,7 @@ const TABLE_HANDLERS = {
     const look = { name: str(p[1]) || mid, variation: str(cfg.Variation) || 'Default', scale: Number(cfg.Scale) || 1, attachments: attachNums(cfg), weapons: parseWeapons(p[5]) };
     noteAssetLook(acc, p[2], mid, look);
     if (!acc.battleByModel[mid]) acc.battleByModel[mid] = look;
+    for (const w of look.weapons || []) (acc.battleWeaponVariations[w.weaponId] || (acc.battleWeaponVariations[w.weaponId] = new Set())).add(w.variation);
   },
   49(p, acc) {
     const cfg = parseJson(p[4]) || {};
@@ -310,6 +311,7 @@ function collectRecords(recs) {
     locMap: {},
     monsterSpecies: [],
     battleByModel: {},
+    battleWeaponVariations: {},
     lookByAsset: {},
     monsterMaster: [],
     nameByModel: {},
@@ -679,6 +681,7 @@ function masterIndexes(recs) {
     homeIndex,
     monsterSpecies: acc.monsterSpecies,
     battleByModel: acc.battleByModel,
+    battleWeaponVariations: Object.fromEntries(Object.entries(acc.battleWeaponVariations).map(([wid, set]) => [wid, [...set].sort()])),
     lookByAsset: acc.lookByAsset,
     monsterMaster: acc.monsterMaster,
     nameByModel: acc.nameByModel,

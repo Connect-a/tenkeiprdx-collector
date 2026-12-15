@@ -145,7 +145,8 @@ export async function otherList() {
         const model = (wa.model || [])[0] || null;
         const mats = resolveVariationMaterial(matVar, String(w.weaponId), w.variation, wa.materials || []);
         const deps = (modelDeps[String(w.weaponId)] || []).filter((r) => r !== model && r !== mats);
-        return model ? { model, materials: mats, deps, slot: w.slot || 'wp_2', scale: w.scale || 1 } : null;
+        const battleMaterials = assetRefs.resolveBattleWeaponMaterials(x, w.weaponId).map((v) => v.rel);
+        return model ? { model, materials: mats, battleMaterials, deps, slot: w.slot || 'wp_2', scale: w.scale || 1 } : null;
       })
       .filter(Boolean);
 
@@ -346,6 +347,7 @@ export async function monsterList() {
       const wOwner = sole && sole.kind === 'monster' && sole.id === em.id ? em.id : w.weaponId;
       push('model', wm, wOwner);
       push('materials', wmat, wOwner);
+      for (const v of assetRefs.resolveBattleWeaponMaterials(x, w.weaponId)) push('materials', v.rel, wOwner);
       const wdeps = (modelDeps[String(w.weaponId)] || []).filter((r) => r !== wm && r !== wmat);
       for (const rel of wdeps) push('meshdep', rel, wOwner);
       weapons.push({ model: wm, materials: wmat, deps: wdeps, slot: w.slot || 'wp_2', scale: w.scale || 1 });
@@ -683,6 +685,7 @@ function other3dCoreRefs(entry) {
 function other3dRefs(entry) {
   const out = other3dCoreRefs(entry);
   for (const rel of entry.materials || []) if (!out.includes(rel)) out.push(rel);
+  for (const w of entry.weapons || []) for (const rel of w.battleMaterials || []) if (!out.includes(rel)) out.push(rel);
   for (const rel of [entry.icon, entry.battleIcon]) if (rel && !out.includes(rel)) out.push(rel);
   return out;
 }
