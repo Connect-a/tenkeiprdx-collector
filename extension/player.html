@@ -170,7 +170,10 @@
             <span class="rostercount" id="rostercount"></span>
           </div>
           <div class="rosterhead">
-            <input id="rosterSearch" placeholder="名前で検索…" />
+            <span class="searchbox" id="rosterSearchBox">
+              <input id="rosterSearch" placeholder="名前で検索…" />
+              <button type="button" class="searchclear" id="rosterSearchClear" title="検索をクリア" aria-label="検索をクリア">×</button>
+            </span>
             <div class="rosterfilter" id="rosterOwn">
               <button class="rf active" data-roster-own="all">すべて</button>
               <button class="rf" data-roster-own="owned">所持</button>

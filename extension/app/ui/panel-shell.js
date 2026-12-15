@@ -2,15 +2,16 @@ import { el, getById } from '../../core/dom.js';
 import { errText } from '../../core/messages.js';
 import { spineWeb } from '../../engine/story/spine-web.js';
 
-const ROSTER_CONTROLS = ['rosterSearch', 'rosterOwn', 'rosterAffiliation', 'rosterRarity', 'bulkOpen', 'sharedDl', 'rosterSortLbl', 'rosterSort', 'rosterSortDescLabel', 'exModeLabel', 'exFilterRow'];
+const SEARCH_BOX = 'rosterSearchBox';
+const ROSTER_CONTROLS = [SEARCH_BOX, 'rosterOwn', 'rosterAffiliation', 'rosterRarity', 'bulkOpen', 'sharedDl', 'rosterSortLbl', 'rosterSort', 'rosterSortDescLabel', 'exModeLabel', 'exFilterRow'];
 
 export function hideRosterControls({ keepSearch } = {}) {
   for (const id of ROSTER_CONTROLS) {
-    if (keepSearch && id === 'rosterSearch') continue;
+    if (keepSearch && id === SEARCH_BOX) continue;
     const node = getById(id);
     if (node) node.style.display = 'none';
   }
-  const search = getById('rosterSearch');
+  const search = getById(SEARCH_BOX);
   if (keepSearch && search) search.style.display = '';
 }
 

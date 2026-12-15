@@ -279,7 +279,7 @@ export async function renderRoster(opts) {
 
   if (!showControls) {
     for (const id of [
-      'rosterSearch',
+      'rosterSearchBox',
       'rosterType',
       'rosterOwn',
       'rosterAffiliation',
@@ -295,7 +295,7 @@ export async function renderRoster(opts) {
     ])
       setD(id, 'none');
   } else {
-    for (const id of ['rosterSearch', 'rosterType', 'bulkOpen', 'sharedDl', 'rostercount']) setD(id, '');
+    for (const id of ['rosterSearchBox', 'rosterType', 'bulkOpen', 'sharedDl', 'rostercount']) setD(id, '');
     setD('rosterOwn', playerState.rosterKind === 'character' ? '' : 'none');
     for (const id of ['rosterSortLbl', 'rosterSort', 'rosterSortDescLabel', 'exModeLabel']) setD(id, playerState.rosterKind === 'character' ? '' : 'none');
   }

@@ -489,12 +489,15 @@ function queueCardVisuals(ctx, meta, orderedEpMetas) {
   const det = idx.master.characters[folderKey];
   const weapons = (det && det.weapons) || [];
   if (weapons.length) assetsManifest.weapon = assetsManifest.weapon || {};
+  const queued = new Set();
   for (const w of weapons) {
+    if (queued.has(String(w.weaponId))) continue;
+    queued.add(String(w.weaponId));
     const wIdx = idx.assets.assetIndex[String(w.weaponId)];
     if (!wIdx) continue;
     const modelRel = (wIdx.model || [])[0];
     const matRel = assetRefs.resolveVariationMaterial(idx.meta.matVariation, String(w.weaponId), w.variation, wIdx.materials || []) || (wIdx.materials || [])[0];
-    const wrec = { slot: w.slot || 'wp_2', scale: w.scale || 1 };
+    const wrec = {};
     ctx.jobs.push(async () => {
       if (ctx.sess.aborted) return;
       const mp = modelRel ? await ctx.grabOwn(modelRel, PLACE.weapon(`${w.weaponId}_model`), `weapon model ${w.weaponId}`) : null;
@@ -508,6 +511,10 @@ function queueCardVisuals(ctx, meta, orderedEpMetas) {
         if (dp) deps.push(dp);
       }
       if (deps.length) wrec.deps = deps;
+      for (const v of assetRefs.resolveBattleWeaponMaterials(idx, w.weaponId)) {
+        if (v.rel === matRel) continue;
+        await ctx.grabOwn(v.rel, PLACE.weapon(`${w.weaponId}_mat_${v.variation}`), `weapon mat ${w.weaponId} ${v.variation}`);
+      }
       if (wrec.model) assetsManifest.weapon[String(w.weaponId)] = wrec;
     });
   }

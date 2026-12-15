@@ -1,5 +1,6 @@
 import * as THREE_NS from '../../../vendor/three.module.js';
 import { gammaToLinear } from '../color.js';
+import { modelShaderFor } from './model-shaders.js';
 
 let _sharedBgTex = null;
 function sharedBgTexture(T) {
@@ -21,7 +22,7 @@ function setSharedBgFromRgba(rgba, width, height) {
   _sharedBgTex.needsUpdate = true;
 }
 
-const drawsNothing = (m) => !m.mainTexPathID && (m.graphColors || []).length > 0 && m.graphColors.every((c) => c[0] === 0 && c[1] === 0 && c[2] === 0);
+const drawsNothing = (m) => !modelShaderFor(m.shaderName) && !m.mainTexPathID && (m.graphColors || []).length > 0 && m.graphColors.every((c) => c[0] === 0 && c[1] === 0 && c[2] === 0);
 
 const hasPixels = (t) => !!(t && (t.rgba || t.blocks));
 
@@ -339,7 +340,8 @@ function buildPostPass(renderer, bgTexture, bgAspect) {
         updateCover(s.x, s.y);
       }
       if (onDepth) {
-        if (depthExclude) depthExclude.visible = false;
+        const depthHidden = (depthExclude || []).filter((o) => o.visible);
+        for (const o of depthHidden) o.visible = false;
         renderer.setRenderTarget(depthRT);
         renderer.setClearColor(0x000000, 1);
         renderer.clear(true, true, false);
@@ -350,7 +352,7 @@ function buildPostPass(renderer, bgTexture, bgAspect) {
           renderer.render(floorScene, camera);
           renderer.autoClear = pa;
         }
-        if (depthExclude) depthExclude.visible = true;
+        for (const o of depthHidden) o.visible = true;
         onDepth(depthRT.depthTexture);
       }
       renderer.setRenderTarget(rt);

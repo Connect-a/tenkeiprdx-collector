@@ -108,13 +108,17 @@ async function loadMaterialBundle(read, matRel, siblingRels) {
   }
 }
 
-async function loadWeapons(handle, assets) {
+async function resolveWeaponList(folderKey, wmap) {
+  const det = (await ensureIndexes()).master.characters[folderKey];
+  return ((det && det.weapons) || [])
+    .filter((w) => wmap[String(w.weaponId)])
+    .map((w) => ({ ...wmap[String(w.weaponId)], id: String(w.weaponId), slot: w.slot, scale: w.scale }));
+}
+
+async function loadWeapons(handle, assets, folderKey) {
   const wmap = assets && assets.weapon;
   if (!wmap) return null;
-  const out = await buildWeapons(
-    (rel) => readBundle(handle, rel),
-    Object.keys(wmap).map((id) => ({ ...wmap[id], id })),
-  );
+  const out = await buildWeapons((rel) => readBundle(handle, rel), await resolveWeaponList(folderKey, wmap));
   return out.length ? out : null;
 }
 
@@ -149,7 +153,7 @@ async function load3d(cur, opts) {
   return {
     model: unityMesh.parseModelBundle(modelBytes),
     matBundle: matBytes ? unityMesh.parseMaterialBundle(matBytes, MAT_OPT) : EMPTY_MAT,
-    weapons: await loadWeapons(cur.handle, assets),
+    weapons: await loadWeapons(cur.handle, assets, folderKey),
     mouthAtlas: await loadMouthAtlas(opts.mouthAtlasBytes),
     variations,
     costume,
